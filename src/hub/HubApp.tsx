@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Home from "@/app/page";
+import { KitchenGame } from "@/components/game/kitchen-game";
 import {
   createHubBridge,
   isEmbeddedInHub,
@@ -51,8 +51,11 @@ export function HubApp() {
   return (
     <HubNavigationProvider value={navigate}>
       {pathname === "/auth" ? (
-        <main className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-          <p className="text-sm text-slate-500">
+        <main className="flex flex-1 flex-col items-center justify-center gap-4 bg-[#120E0C] p-8 text-center text-[#FAF5EE]">
+          <p className="text-3xl" aria-hidden="true">
+            🏮
+          </p>
+          <p className="max-w-sm text-sm text-[#D6C3B0]">
             {hubSession
               ? `Signed in via Game Hub as ${hubSession.user.name || hubSession.user.email}. Manage your account from the Game Hub lobby.`
               : "Sign in from the Game Hub lobby to sync your progress across devices."}
@@ -62,7 +65,7 @@ export function HubApp() {
               <button
                 type="button"
                 onClick={() => bridgeRef.current?.exitToHub()}
-                className="rounded-lg border px-4 py-2 text-sm font-medium"
+                className="min-h-[44px] rounded-xl bg-[#EA580C] px-4 py-2 text-sm font-semibold text-white"
               >
                 Open Game Hub Lobby
               </button>
@@ -70,14 +73,14 @@ export function HubApp() {
             <button
               type="button"
               onClick={() => navigate("/")}
-              className="rounded-lg border px-4 py-2 text-sm font-medium"
+              className="min-h-[44px] rounded-xl border border-[#4A362A] bg-[#261C16] px-4 py-2 text-sm font-medium text-amber-100"
             >
-              Back
+              Back to Kitchen
             </button>
           </div>
         </main>
       ) : (
-        <Home />
+        <KitchenGame />
       )}
     </HubNavigationProvider>
   );

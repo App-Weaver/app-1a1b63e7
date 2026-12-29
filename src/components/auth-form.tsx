@@ -12,7 +12,7 @@ type AuthFormProps = {
 };
 
 const inputClass =
-  "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none";
+  "w-full rounded-xl border border-[#4A362A] bg-[#140F0D] px-3.5 py-2.5 text-sm text-amber-50 placeholder:text-[#8E7A6A] focus:border-orange-500 focus:ring-2 focus:ring-orange-500/30 focus:outline-none";
 
 export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/" }: AuthFormProps) {
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -25,9 +25,13 @@ export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/"
 
   if (!configured) {
     return (
-      <p role="status" className="max-w-sm text-center text-sm text-slate-600">
+      <div
+        role="status"
+        className="max-w-sm rounded-2xl border border-[#3B2B22] bg-[#1C1511] p-5 text-center text-sm text-[#D6C3B0]"
+      >
         Sign-in isn&apos;t set up yet. Set NEON_AUTH_BASE_URL and NEON_AUTH_COOKIE_SECRET to enable it.
-      </p>
+        You can still play as a guest right now!
+      </div>
     );
   }
 
@@ -37,7 +41,10 @@ export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/"
     setError(null);
     setPending("google");
     try {
-      const result = await authClient.signIn.social({ provider: "google", callbackURL: callbackURL() });
+      const result = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: callbackURL(),
+      });
       if (result?.error) {
         setError(result.error.message || "Could not start Google sign-in.");
         setPending(null);
@@ -55,14 +62,19 @@ export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/"
     setPending("email");
     const trimmedEmail = email.trim().toLowerCase();
     try {
-      const result = mode === "sign-up"
-        ? await authClient.signUp.email({
-          email: trimmedEmail,
-          password,
-          name: name.trim() || trimmedEmail.split("@")[0],
-          callbackURL: callbackURL(),
-        })
-        : await authClient.signIn.email({ email: trimmedEmail, password, callbackURL: callbackURL() });
+      const result =
+        mode === "sign-up"
+          ? await authClient.signUp.email({
+              email: trimmedEmail,
+              password,
+              name: name.trim() || trimmedEmail.split("@")[0],
+              callbackURL: callbackURL(),
+            })
+          : await authClient.signIn.email({
+              email: trimmedEmail,
+              password,
+              callbackURL: callbackURL(),
+            });
       if (result.error) {
         setError(result.error.message || "Authentication failed.");
         setPending(null);
@@ -82,26 +94,28 @@ export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/"
   }
 
   return (
-    <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <h1 className="mb-4 text-lg font-semibold">{mode === "sign-in" ? "Sign in" : "Create an account"}</h1>
+    <div className="w-full max-w-sm rounded-2xl border border-[#3B2B22] bg-[#1C1511] p-6 shadow-xl shadow-black/40">
+      <h2 className="mb-4 text-lg font-semibold text-amber-50">
+        {mode === "sign-in" ? "Sign in" : "Create an account"}
+      </h2>
       <button
         type="button"
         onClick={() => void handleGoogle()}
         disabled={pending !== null}
-        className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium transition hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60"
+        className="min-h-[44px] w-full rounded-xl border border-[#4A362A] bg-[#261C16] px-4 py-2.5 text-sm font-medium text-amber-50 transition hover:bg-[#32241C] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-60"
       >
         {pending === "google" ? "Redirecting…" : "Continue with Google"}
       </button>
-      <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
-        <span className="h-px flex-1 bg-slate-200" />
+      <div className="my-4 flex items-center gap-3 text-xs text-[#9C8775]">
+        <span className="h-px flex-1 bg-[#3B2B22]" />
         or
-        <span className="h-px flex-1 bg-slate-200" />
+        <span className="h-px flex-1 bg-[#3B2B22]" />
       </div>
       <form onSubmit={(event) => void handleEmail(event)} className="space-y-3">
         {mode === "sign-up" && (
           <input
             aria-label="Name"
-            placeholder="Name"
+            placeholder="Chef name"
             autoComplete="name"
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -123,18 +137,26 @@ export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/"
           type="password"
           required
           minLength={8}
-          placeholder="Password"
+          placeholder="Password (8+ characters)"
           autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           className={inputClass}
         />
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        {info && <p role="status" className="text-sm text-emerald-700">{info}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-rose-400">
+            {error}
+          </p>
+        )}
+        {info && (
+          <p role="status" className="text-sm text-emerald-400">
+            {info}
+          </p>
+        )}
         <button
           type="submit"
           disabled={pending !== null}
-          className="w-full rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.99] disabled:opacity-60"
+          className="min-h-[44px] w-full rounded-xl bg-[#EA580C] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-500 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-60"
         >
           {pending === "email" ? "Please wait…" : mode === "sign-in" ? "Sign in" : "Create account"}
         </button>
@@ -145,7 +167,7 @@ export function AuthForm({ configured, initialMode = "sign-in", redirectTo = "/"
           setMode(mode === "sign-in" ? "sign-up" : "sign-in");
           setError(null);
         }}
-        className="mt-4 text-sm text-slate-600 hover:underline"
+        className="mt-4 text-sm text-[#D6C3B0] hover:text-amber-200 hover:underline focus-visible:rounded focus-visible:outline-2 focus-visible:outline-amber-400"
       >
         {mode === "sign-in" ? "Need an account? Sign up" : "Have an account? Sign in"}
       </button>
