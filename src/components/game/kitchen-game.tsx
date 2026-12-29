@@ -844,15 +844,43 @@ export function KitchenGame() {
       }
     };
 
+    const onTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+    };
+
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("touchmove", onTouchMove);
     };
   }, [dragState, feedbackOpts, performCombination, placeItemOnWorkspace, tokens]);
+
+  // Lock page scrolling while the crafting board is active
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevHtmlOverscroll = html.style.overscrollBehavior;
+    const prevBodyOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    html.style.overscrollBehavior = "none";
+    body.style.overscrollBehavior = "none";
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      html.style.overscrollBehavior = prevHtmlOverscroll;
+      body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, []);
 
   // Free unlimited hint handler (strictly built from owned items)
   const handleRequestHint = useCallback(() => {
@@ -981,12 +1009,12 @@ export function KitchenGame() {
 
   return (
     <div
-      className={`flex min-h-dvh flex-1 flex-col bg-[#120E0C] text-[#FAF5EE] ${
+      className={`flex h-dvh flex-col overflow-hidden overscroll-none bg-[#120E0C] text-[#FAF5EE] ${
         settings.reducedMotionOverride ? "reduced-motion-active" : ""
       }`}
     >
       {/* Top Compact Header */}
-      <header className="sticky top-0 z-30 border-b border-[#34251D] bg-[#16110E]/95 px-3 py-2 backdrop-blur-md sm:px-5">
+      <header className="z-30 shrink-0 border-b border-[#34251D] bg-[#16110E]/95 px-3 py-2 backdrop-blur-md sm:px-5">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
           {/* Brand + Mode Switch */}
           <div className="flex items-center gap-2 sm:gap-3">
@@ -1113,15 +1141,15 @@ export function KitchenGame() {
       </header>
 
       {/* Main Responsive Kitchen Grid (mobile: board + thin vertical icon sidebar; desktop: 2-column grid) */}
-      <main className="relative mx-auto flex w-full max-w-6xl flex-1 flex-row gap-2 p-2 sm:p-4 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4">
+      <main className="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-row gap-2 overflow-hidden p-2 sm:p-4 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4">
         {/* LEFT COLUMN: Chapter/Daily Strip + Sizzling Prep Workspace */}
-        <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
           {/* Active Chapter Goal Bar OR Daily Special Banner */}
           {mode === "kitchen" ? (
             <button
               type="button"
               onClick={() => setChaptersOpen(true)}
-              className="group flex w-full items-center justify-between gap-3 rounded-2xl border border-[#3F2D23] bg-gradient-to-r from-[#231913] to-[#1A130F] px-3.5 py-2.5 text-left transition hover:border-orange-500/50 focus-visible:outline-2 focus-visible:outline-amber-400"
+              className="group flex w-full shrink-0 items-center justify-between gap-3 rounded-2xl border border-[#3F2D23] bg-gradient-to-r from-[#231913] to-[#1A130F] px-3.5 py-2.5 text-left transition hover:border-orange-500/50 focus-visible:outline-2 focus-visible:outline-amber-400"
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span
@@ -1158,7 +1186,7 @@ export function KitchenGame() {
               </div>
             </button>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/45 bg-gradient-to-r from-[#2A1E13] to-[#1A130F] px-3.5 py-2.5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/45 bg-gradient-to-r from-[#2A1E13] to-[#1A130F] px-3.5 py-2.5">
               <div className="flex items-center gap-2.5">
                 <span
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-950/50 text-2xl"
@@ -1199,7 +1227,7 @@ export function KitchenGame() {
           <div
             ref={workspaceRef}
             aria-label="Street food prep workspace"
-            className={`relative flex min-h-[250px] flex-1 flex-col overflow-hidden rounded-3xl border border-[#3E2D23] bg-[radial-gradient(circle_at_50%_45%,rgba(234,88,12,0.14),rgba(20,15,13,0.96)_72%)] shadow-inner shadow-black/60 select-none sm:min-h-[360px] ${
+            className={`relative flex min-h-0 flex-1 touch-none flex-col overflow-hidden overscroll-none rounded-3xl border border-[#3E2D23] bg-[radial-gradient(circle_at_50%_45%,rgba(234,88,12,0.14),rgba(20,15,13,0.96)_72%)] shadow-inner shadow-black/60 select-none ${
               wokShaking ? "animate-wok-shake" : ""
             }`}
           >
@@ -1498,7 +1526,7 @@ export function KitchenGame() {
           {activeHint && (
             <div
               role="status"
-              className="animate-notice-in flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-400/45 bg-amber-950/35 px-3.5 py-2.5 text-xs"
+              className="animate-notice-in flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-400/45 bg-amber-950/35 px-3.5 py-2.5 text-xs"
             >
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
@@ -1549,10 +1577,10 @@ export function KitchenGame() {
         </section>
 
         {/* RIGHT SIDEBAR: Thin vertical icon rail on mobile (expandable for names), full Pantry on desktop */}
-        <div className="relative w-[60px] shrink-0 lg:w-auto">
+        <div className="relative flex min-h-0 w-[60px] shrink-0 lg:w-auto">
           <aside
             aria-label="Kitchen pantry inventory"
-            className={`flex h-full max-h-[calc(100dvh-76px)] flex-col overflow-hidden rounded-2xl border border-[#3B2B22] bg-[#1A130F] shadow-xl transition-[width,box-shadow] duration-200 ease-out lg:static lg:max-h-[calc(100dvh-96px)] lg:w-full lg:rounded-3xl ${
+            className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#3B2B22] bg-[#1A130F] shadow-xl transition-[width,box-shadow] duration-200 ease-out lg:static lg:w-full lg:rounded-3xl ${
               mobileSidebarExpanded
                 ? "max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:w-[256px] max-lg:shadow-2xl max-lg:shadow-black/80"
                 : "max-lg:w-[60px]"
@@ -1597,7 +1625,7 @@ export function KitchenGame() {
                   )}
                 </div>
 
-                <div className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto px-1.5 py-2">
+                <div className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto overscroll-contain px-1.5 py-2">
                   {pantryItems.map((item) => {
                     const isSelected = selectedItemId === item.id;
                     const isKnownDeadEndWithSelected =
@@ -1619,8 +1647,8 @@ export function KitchenGame() {
                               : "Drag to workspace or tap to select."
                         }`}
                         title={item.name}
-                        style={{ touchAction: "pan-y" }}
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-2xl leading-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        style={{ touchAction: "none" }}
+                        className={`flex h-11 w-11 shrink-0 touch-none items-center justify-center rounded-xl border text-2xl leading-none select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                           isSelected
                             ? "border-amber-400 bg-[#3B2114] ring-2 ring-amber-400/60"
                             : isKnownDeadEndWithSelected
@@ -1765,7 +1793,7 @@ export function KitchenGame() {
               </div>
 
               {/* Scrollable Pantry List/Grid (1 col on expanded mobile sidebar, 2 cols on desktop) */}
-              <div className="flex-1 overflow-y-auto p-2.5">
+              <div className="flex-1 overflow-y-auto overscroll-contain p-2.5">
                 {pantryItems.length === 0 ? (
                   <p className="py-6 text-center text-xs text-[#9C8775]">
                     No discovered ingredients match this filter.
@@ -1792,8 +1820,8 @@ export function KitchenGame() {
                                   ? `Combine with ${selectedItem?.name ?? "selected item"}.`
                                   : "Drag to workspace or tap to select."
                             }`}
-                            style={{ touchAction: "pan-y" }}
-                            className={`flex min-h-[46px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                            style={{ touchAction: "none" }}
+                            className={`flex min-h-[46px] w-full touch-none items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold select-none transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
                               isSelected
                                 ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/50"
                                 : isKnownDeadEndWithSelected
