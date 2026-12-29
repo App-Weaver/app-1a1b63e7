@@ -90,6 +90,7 @@ import type {
 
 interface DragState {
   source: "pantry" | "workspace";
+  pointerType: string;
   itemId: string;
   instanceId?: string;
   startX: number;
@@ -726,6 +727,7 @@ export function KitchenGame() {
       if (e.button !== 0 && e.pointerType === "mouse") return;
       setDragState({
         source,
+        pointerType: e.pointerType,
         itemId,
         instanceId,
         startX: e.clientX,
@@ -763,8 +765,22 @@ export function KitchenGame() {
     const onPointerMove = (e: PointerEvent) => {
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
-      const movedEnough = dragState.active || Math.hypot(dx, dy) > 7;
-      if (!movedEnough) return;
+
+      if (!dragState.active) {
+        if (dragState.source === "pantry" && dragState.pointerType === "touch") {
+          // Let vertical touch swipes scroll the pantry list without accidentally dragging
+          if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx) * 1.1) {
+            setDragState(null);
+            return;
+          }
+          // Require a clear horizontal drag toward the board to start dragging from the pantry
+          if (!(Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15)) {
+            return;
+          }
+        } else if (Math.hypot(dx, dy) <= 7) {
+          return;
+        }
+      }
 
       if (!dragState.active && dragState.source === "pantry") {
         setMobileSidebarExpanded(false);
@@ -845,7 +861,9 @@ export function KitchenGame() {
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      e.preventDefault();
+      if (dragState.active || dragState.source === "workspace") {
+        e.preventDefault();
+      }
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
@@ -1526,7 +1544,7 @@ export function KitchenGame() {
           {activeHint && (
             <div
               role="status"
-              className="animate-notice-in flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-400/45 bg-amber-950/35 px-3.5 py-2.5 text-xs"
+              className="animate-notice-in flex shrink-0 flex-col gap-2 rounded-2xl border border-amber-400/45 bg-amber-950/35 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-2.5"
             >
               <div className="flex min-w-0 flex-1 items-start gap-2.5">
                 <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
@@ -1543,7 +1561,7 @@ export function KitchenGame() {
                   </p>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 sm:w-auto">
                 <button
                   type="button"
                   onClick={() => {
@@ -1567,7 +1585,7 @@ export function KitchenGame() {
                   type="button"
                   onClick={() => setActiveHint(null)}
                   aria-label="Close hint"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-200/80 hover:text-amber-50 focus-visible:outline-2 focus-visible:outline-amber-300"
+                  className="ml-auto flex h-8 w-8 items-center justify-center rounded-lg text-amber-200/80 hover:text-amber-50 focus-visible:outline-2 focus-visible:outline-amber-300 sm:ml-0"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1647,8 +1665,8 @@ export function KitchenGame() {
                               : "Drag to workspace or tap to select."
                         }`}
                         title={item.name}
-                        style={{ touchAction: "none" }}
-                        className={`flex h-11 w-11 shrink-0 touch-none items-center justify-center rounded-xl border text-2xl leading-none select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        style={{ touchAction: "pan-y" }}
+                        className={`flex h-11 w-11 shrink-0 touch-pan-y items-center justify-center rounded-xl border text-2xl leading-none select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                           isSelected
                             ? "border-amber-400 bg-[#3B2114] ring-2 ring-amber-400/60"
                             : isKnownDeadEndWithSelected
@@ -1820,8 +1838,8 @@ export function KitchenGame() {
                                   ? `Combine with ${selectedItem?.name ?? "selected item"}.`
                                   : "Drag to workspace or tap to select."
                             }`}
-                            style={{ touchAction: "none" }}
-                            className={`flex min-h-[46px] w-full touch-none items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold select-none transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                            style={{ touchAction: "pan-y" }}
+                            className={`flex min-h-[46px] w-full touch-pan-y items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold select-none transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
                               isSelected
                                 ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/50"
                                 : isKnownDeadEndWithSelected
