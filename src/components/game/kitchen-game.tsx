@@ -183,7 +183,8 @@ export function KitchenGame() {
   } | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const tokenRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const tokenRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const suppressNextClickRef = useRef(false);
   const hubBridgeRef = useRef<ReturnType<typeof createHubBridge> | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -686,6 +687,10 @@ export function KitchenGame() {
   // Tap/Click/Keyboard selection handler
   const handleSelectOrCombine = useCallback(
     (itemId: string, instanceId?: string) => {
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
       if (!selectedItemId) {
         playTapSound(feedbackOpts);
         setSelectedItemId(itemId);
@@ -779,6 +784,11 @@ export function KitchenGame() {
       if (!current.active) {
         return;
       }
+
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 0);
 
       const targetInstanceId = findHitToken(e.clientX, e.clientY, current.instanceId);
       const wsRect = workspaceRef.current?.getBoundingClientRect();
@@ -1232,7 +1242,7 @@ export function KitchenGame() {
               </div>
             )}
 
-            {/* Draggable & Tappable Workspace Tokens */}
+            {/* Draggable & Tappable Workspace Tokens (borderless large icon + small label below) */}
             {tokens.map((tok) => {
               const item = ITEM_BY_ID[tok.itemId];
               if (!item) return null;
@@ -1247,44 +1257,57 @@ export function KitchenGame() {
               return (
                 <button
                   key={tok.instanceId}
-                  ref={(el) => {
-                    if (el) tokenRefs.current.set(tok.instanceId, el);
-                    else tokenRefs.current.delete(tok.instanceId);
-                  }}
                   type="button"
-                  onPointerDown={(e) =>
-                    handleStartPointerDrag(e, "workspace", tok.itemId, tok.instanceId)
-                  }
                   onClick={() => handleSelectOrCombine(tok.itemId, tok.instanceId)}
                   aria-pressed={isSelected}
                   aria-label={`${item.name} on prep table. ${
-                    selectedItemId ? "Combine with selected item." : "Select or drag to combine."
+                    selectedItemId ? "Combine with selected item." : "Drag icon or tap to combine."
                   }`}
                   style={{
                     left: `${tok.xPct}%`,
                     top: `${tok.yPct}%`,
-                    touchAction: "none",
                   }}
-                  className={`absolute z-10 flex min-h-[44px] -translate-x-1/2 -translate-y-1/2 cursor-grab items-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold shadow-lg transition-transform active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  className={`pointer-events-none absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl bg-transparent p-0 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400 ${
                     tok.justSpawned ? "animate-ember-pop" : ""
-                  } ${
-                    isBeingDragged ? "opacity-35 scale-95" : ""
-                  } ${
-                    isHoveredTarget
-                      ? previewDeadEnd
-                        ? "scale-105 border-stone-400 bg-[#2C2420] text-stone-200 ring-2 ring-stone-400/50"
-                        : "scale-110 border-amber-400 bg-orange-950/90 text-amber-50 ring-4 ring-orange-500/40"
-                      : isSelected
-                        ? "scale-105 border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/60"
-                        : "border-[#543D30] bg-[#241A14]/95 text-amber-50 hover:border-orange-500/60 hover:bg-[#2F2119]"
-                  }`}
+                  } ${isBeingDragged ? "opacity-25" : "opacity-100"}`}
                 >
-                  <span className="text-lg leading-none" aria-hidden="true">
+                  <span
+                    ref={(el) => {
+                      if (el) tokenRefs.current.set(tok.instanceId, el);
+                      else tokenRefs.current.delete(tok.instanceId);
+                    }}
+                    onPointerDown={(e) =>
+                      handleStartPointerDrag(e, "workspace", tok.itemId, tok.instanceId)
+                    }
+                    style={{ touchAction: "none" }}
+                    aria-hidden="true"
+                    className={`pointer-events-auto flex h-12 w-12 cursor-grab items-center justify-center text-4xl leading-none transition-transform duration-150 ease-out active:scale-95 active:cursor-grabbing sm:h-14 sm:w-14 sm:text-[2.75rem] ${
+                      isHoveredTarget
+                        ? previewDeadEnd
+                          ? "scale-95 opacity-70 grayscale-[45%]"
+                          : "scale-125 drop-shadow-[0_0_20px_rgba(249,115,22,0.95)]"
+                        : isSelected
+                          ? "scale-110 drop-shadow-[0_0_16px_rgba(251,191,36,0.9)]"
+                          : "drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)] hover:scale-110 hover:drop-shadow-[0_0_14px_rgba(249,115,22,0.55)]"
+                    }`}
+                  >
                     {item.emoji}
                   </span>
-                  <span className="max-w-[116px] truncate">{item.name}</span>
+                  <span
+                    className={`pointer-events-none mt-0.5 max-w-[84px] truncate text-center text-[10px] leading-tight font-semibold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] sm:text-[11px] ${
+                      isHoveredTarget
+                        ? previewDeadEnd
+                          ? "text-stone-400"
+                          : "text-amber-300"
+                        : isSelected
+                          ? "text-amber-300"
+                          : "text-amber-50/90"
+                    }`}
+                  >
+                    {item.name}
+                  </span>
                   {previewDeadEnd && (
-                    <span className="rounded bg-stone-700/90 px-1 py-0.5 text-[9px] font-semibold text-stone-200">
+                    <span className="pointer-events-none mt-0.5 text-[9px] font-semibold text-stone-300 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
                       Dead end
                     </span>
                   )}
@@ -1688,7 +1711,7 @@ export function KitchenGame() {
         </aside>
       </main>
 
-      {/* Floating Pointer Drag Ghost */}
+      {/* Floating Pointer Drag Ghost (centered on the large icon) */}
       {dragState?.active && draggedItem && (
         <div
           aria-hidden="true"
@@ -1696,10 +1719,14 @@ export function KitchenGame() {
             left: dragState.currentX,
             top: dragState.currentY,
           }}
-          className="pointer-events-none fixed z-50 flex -translate-x-1/2 -translate-y-1/2 scale-105 items-center gap-1.5 rounded-2xl border border-amber-400 bg-[#321E14]/95 px-3.5 py-2 text-xs font-bold text-amber-50 shadow-2xl shadow-orange-950/80 ring-2 ring-orange-500/40"
+          className="pointer-events-none fixed z-50 flex -translate-x-1/2 -translate-y-[40%] scale-110 flex-col items-center"
         >
-          <span className="text-lg leading-none">{draggedItem.emoji}</span>
-          <span>{draggedItem.name}</span>
+          <span className="text-4xl leading-none drop-shadow-[0_8px_18px_rgba(234,88,12,0.55)] sm:text-[2.75rem]">
+            {draggedItem.emoji}
+          </span>
+          <span className="mt-0.5 max-w-[88px] truncate text-center text-[10px] leading-tight font-semibold text-amber-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] sm:text-[11px]">
+            {draggedItem.name}
+          </span>
         </div>
       )}
 
