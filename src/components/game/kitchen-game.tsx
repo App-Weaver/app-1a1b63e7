@@ -13,6 +13,8 @@ import Link from "next/link";
 import {
   BookOpen,
   Calendar,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   Info,
   LayoutGrid,
@@ -162,9 +164,10 @@ export function KitchenGame() {
   const [comboStreak, setComboStreak] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
-  // Pantry filter & search
+  // Pantry filter, search & mobile sidebar expand state
   const [categoryFilter, setCategoryFilter] = useState<ItemCategory | "all">("all");
   const [pantryQuery, setPantryQuery] = useState("");
+  const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
 
   // Unlimited free hints
   const [activeHint, setActiveHint] = useState<KitchenHint | null>(null);
@@ -363,6 +366,7 @@ export function KitchenGame() {
       if (e.key === "Escape") {
         setSelectedItemId(null);
         setActiveHint(null);
+        setMobileSidebarExpanded(false);
         setChaptersOpen(false);
         setLogOpen(false);
         setLeaderboardOpen(false);
@@ -762,6 +766,10 @@ export function KitchenGame() {
       const movedEnough = dragState.active || Math.hypot(dx, dy) > 7;
       if (!movedEnough) return;
 
+      if (!dragState.active && dragState.source === "pantry") {
+        setMobileSidebarExpanded(false);
+      }
+
       const hoveredTargetId = findHitToken(e.clientX, e.clientY, dragState.instanceId);
       setDragState((prev) =>
         prev
@@ -1104,10 +1112,10 @@ export function KitchenGame() {
         </div>
       </header>
 
-      {/* Main Responsive Kitchen Grid */}
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-3 p-3 sm:p-4 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4">
+      {/* Main Responsive Kitchen Grid (mobile: board + thin vertical icon sidebar; desktop: 2-column grid) */}
+      <main className="relative mx-auto flex w-full max-w-6xl flex-1 flex-row gap-2 p-2 sm:p-4 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4">
         {/* LEFT COLUMN: Chapter/Daily Strip + Sizzling Prep Workspace */}
-        <section className="flex min-h-0 flex-1 flex-col gap-2.5">
+        <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
           {/* Active Chapter Goal Bar OR Daily Special Banner */}
           {mode === "kitchen" ? (
             <button
@@ -1540,119 +1548,65 @@ export function KitchenGame() {
           )}
         </section>
 
-        {/* RIGHT / BOTTOM THUMB-ZONE PANEL: Pantry Inventory + Quick Combine + Hint */}
-        <aside
-          aria-label="Kitchen pantry inventory"
-          className="flex max-h-[45dvh] flex-col overflow-hidden rounded-3xl border border-[#3B2B22] bg-[#1A130F] shadow-xl lg:max-h-[calc(100dvh-96px)]"
-        >
-          {/* Active Selection / Thumb-Zone Action Bar */}
-          <div className="border-b border-[#34251D] bg-[#211712] px-3.5 py-2.5">
-            {selectedItem ? (
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <span className="rounded-lg bg-orange-500/25 px-2 py-1 font-bold text-amber-100">
-                    {selectedItem.emoji} {selectedItem.name}
-                  </span>
-                  <span className="truncate text-[#C8B6A6]">+ tap 2nd item</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedItemId(null)}
-                  className="min-h-[34px] shrink-0 rounded-lg border border-[#4A362A] bg-[#2B1F18] px-2.5 text-[11px] font-semibold text-amber-100 hover:bg-[#3A2A20] focus-visible:outline-2 focus-visible:outline-amber-400"
-                >
-                  Cancel
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-xs font-extrabold tracking-wide text-amber-50 uppercase">
-                    {mode === "daily" ? "Daily Pantry" : "Kitchen Pantry"}
-                  </h2>
-                  <p className="text-[11px] text-[#C8B6A6]">
-                    {mode === "daily"
-                      ? `${dailyOwnedIds.length} ingredients ready`
-                      : `${progress.discoveredIds.length}/${TOTAL_ITEMS} discovered · ${remainingUndiscovered} undiscovered`}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleRequestHint}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400"
-                >
-                  <Lightbulb className="h-4 w-4 text-amber-400" />
-                  <span>Free Hint</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Category Filter Pills & Search */}
-          <div className="space-y-2 border-b border-[#30221B] px-3 py-2">
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-              <button
-                type="button"
-                onClick={() => setCategoryFilter("all")}
-                className={`min-h-[32px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                  categoryFilter === "all"
-                    ? "bg-[#EA580C] text-white"
-                    : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
-                }`}
-              >
-                All ({activeOwnedIds.length})
-              </button>
-              {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => {
-                const count = activeOwnedIds.filter((id) => ITEM_BY_ID[id]?.category === cat).length;
-                if (count === 0) return null;
-                return (
+        {/* RIGHT SIDEBAR: Thin vertical icon rail on mobile (expandable for names), full Pantry on desktop */}
+        <div className="relative w-[60px] shrink-0 lg:w-auto">
+          <aside
+            aria-label="Kitchen pantry inventory"
+            className={`flex h-full max-h-[calc(100dvh-76px)] flex-col overflow-hidden rounded-2xl border border-[#3B2B22] bg-[#1A130F] shadow-xl transition-[width,box-shadow] duration-200 ease-out lg:static lg:max-h-[calc(100dvh-96px)] lg:w-full lg:rounded-3xl ${
+              mobileSidebarExpanded
+                ? "max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:w-[256px] max-lg:shadow-2xl max-lg:shadow-black/80"
+                : "max-lg:w-[60px]"
+            }`}
+          >
+            {/* Mobile Collapsed Icon-Only Rail View */}
+            {!mobileSidebarExpanded && (
+              <div className="flex h-full flex-col lg:hidden">
+                <div className="flex flex-col items-center gap-1.5 border-b border-[#34251D] bg-[#211712] px-1.5 py-2">
                   <button
-                    key={cat}
                     type="button"
-                    onClick={() => setCategoryFilter(cat)}
-                    className={`min-h-[32px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                      categoryFilter === cat
-                        ? "bg-[#EA580C] text-white"
-                        : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
-                    }`}
+                    onClick={() => {
+                      playTapSound(feedbackOpts);
+                      setMobileSidebarExpanded(true);
+                    }}
+                    aria-expanded={false}
+                    aria-label="Expand pantry sidebar to see ingredient names"
+                    title="Show ingredient names"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#4A362A] bg-[#2B1F18] text-amber-200 transition hover:bg-[#3A2A20] active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
                   >
-                    {CATEGORY_META[cat].shortLabel} ({count})
+                    <ChevronLeft className="h-5 w-5" />
                   </button>
-                );
-              })}
-            </div>
+                  <button
+                    type="button"
+                    onClick={handleRequestHint}
+                    aria-label="Get a free hint"
+                    title="Free Hint"
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/45 bg-amber-500/15 text-amber-300 transition hover:bg-amber-500/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
+                  >
+                    <Lightbulb className="h-4 w-4" />
+                  </button>
+                  {selectedItem && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedItemId(null)}
+                      aria-label={`Cancel selecting ${selectedItem.name}`}
+                      title={`Cancel ${selectedItem.name}`}
+                      className="flex h-8 w-10 items-center justify-center rounded-lg border border-amber-400/50 bg-orange-500/25 text-xs font-bold text-amber-100 transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
 
-            {activeOwnedIds.length > 8 && (
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8E7A6A]" />
-                <input
-                  type="search"
-                  value={pantryQuery}
-                  onChange={(e) => setPantryQuery(e.target.value)}
-                  placeholder="Filter pantry…"
-                  aria-label="Filter discovered ingredients"
-                  className="w-full rounded-xl border border-[#3B2B22] bg-[#140F0D] py-1.5 pr-3 pl-8 text-xs text-amber-50 placeholder:text-[#8E7A6A] focus:border-orange-500 focus:outline-none"
-                />
-              </div>
-            )}
-          </div>
+                <div className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto px-1.5 py-2">
+                  {pantryItems.map((item) => {
+                    const isSelected = selectedItemId === item.id;
+                    const isKnownDeadEndWithSelected =
+                      selectedItemId !== null &&
+                      deadEndSet.has(makePairKey(selectedItemId, item.id));
 
-          {/* Scrollable Pantry Grid (44px+ touch targets) */}
-          <div className="flex-1 overflow-y-auto p-2.5">
-            {pantryItems.length === 0 ? (
-              <p className="py-6 text-center text-xs text-[#9C8775]">
-                No discovered ingredients match this filter.
-              </p>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                {pantryItems.map((item) => {
-                  const isSelected = selectedItemId === item.id;
-                  const isKnownDeadEndWithSelected =
-                    selectedItemId !== null &&
-                    deadEndSet.has(makePairKey(selectedItemId, item.id));
-
-                  return (
-                    <div key={item.id} className="group relative flex">
+                    return (
                       <button
+                        key={item.id}
                         type="button"
                         onPointerDown={(e) => handleStartPointerDrag(e, "pantry", item.id)}
                         onClick={() => handleSelectOrCombine(item.id)}
@@ -1664,51 +1618,226 @@ export function KitchenGame() {
                               ? `Combine with ${selectedItem?.name ?? "selected item"}.`
                               : "Drag to workspace or tap to select."
                         }`}
+                        title={item.name}
                         style={{ touchAction: "pan-y" }}
-                        className={`flex min-h-[46px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-2xl leading-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                           isSelected
-                            ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/50"
+                            ? "border-amber-400 bg-[#3B2114] ring-2 ring-amber-400/60"
                             : isKnownDeadEndWithSelected
-                              ? "border-[#32241D] bg-[#16110E] text-[#8E7A6A]"
-                              : "border-[#3B2B22] bg-[#241A14] text-amber-50 hover:border-orange-500/50 hover:bg-[#2F2119]"
+                              ? "border-[#32241D] bg-[#16110E] opacity-55"
+                              : "border-[#3B2B22] bg-[#241A14] hover:border-orange-500/50 hover:bg-[#2F2119]"
                         }`}
                       >
-                        <span className="shrink-0 text-lg leading-none" aria-hidden="true">
-                          {item.emoji}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        <span aria-hidden="true">{item.emoji}</span>
                       </button>
+                    );
+                  })}
+                </div>
 
+                <div className="border-t border-[#34251D] bg-[#16110E] py-1.5 text-center font-mono text-[10px] font-semibold text-[#C8B6A6]">
+                  {mode === "daily"
+                    ? `${dailyOwnedIds.length}`
+                    : `${progress.discoveredIds.length}/${TOTAL_ITEMS}`}
+                </div>
+              </div>
+            )}
+
+            {/* Full Pantry View (always visible on desktop lg:, visible on mobile when expanded) */}
+            <div
+              className={`min-h-0 flex-1 flex-col ${
+                mobileSidebarExpanded ? "flex" : "hidden lg:flex"
+              }`}
+            >
+              {/* Active Selection / Action Bar */}
+              <div className="border-b border-[#34251D] bg-[#211712] px-3 py-2.5">
+                {selectedItem ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setInspectedItemId(item.id);
+                        onClick={() => {
+                          playTapSound(feedbackOpts);
+                          setMobileSidebarExpanded(false);
                         }}
-                        aria-label={`Inspect ${item.name}`}
-                        className="absolute top-1/2 right-1 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#9C8775] opacity-80 transition hover:bg-[#3A2A20] hover:text-amber-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-amber-400"
+                        aria-expanded={true}
+                        aria-label="Collapse pantry sidebar to icons only"
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#4A362A] bg-[#2B1F18] text-amber-200 hover:bg-[#3A2A20] focus-visible:outline-2 focus-visible:outline-amber-400 lg:hidden"
                       >
-                        <Info className="h-3.5 w-3.5" />
+                        <ChevronRight className="h-4 w-4" />
                       </button>
+                      <span className="truncate rounded-lg bg-orange-500/25 px-2 py-1 font-bold text-amber-100">
+                        {selectedItem.emoji} {selectedItem.name}
+                      </span>
                     </div>
-                  );
-                })}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedItemId(null)}
+                      className="min-h-[34px] shrink-0 rounded-lg border border-[#4A362A] bg-[#2B1F18] px-2.5 text-[11px] font-semibold text-amber-100 hover:bg-[#3A2A20] focus-visible:outline-2 focus-visible:outline-amber-400"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTapSound(feedbackOpts);
+                          setMobileSidebarExpanded(false);
+                        }}
+                        aria-expanded={true}
+                        aria-label="Collapse pantry sidebar to icons only"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#4A362A] bg-[#2B1F18] text-amber-200 transition hover:bg-[#3A2A20] active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 lg:hidden"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                      <div className="min-w-0">
+                        <h2 className="truncate text-xs font-extrabold tracking-wide text-amber-50 uppercase">
+                          {mode === "daily" ? "Daily Pantry" : "Kitchen Pantry"}
+                        </h2>
+                        <p className="truncate text-[11px] text-[#C8B6A6]">
+                          {mode === "daily"
+                            ? `${dailyOwnedIds.length} ready`
+                            : `${progress.discoveredIds.length}/${TOTAL_ITEMS} · ${remainingUndiscovered} left`}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRequestHint}
+                      className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400"
+                    >
+                      <Lightbulb className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Hint</span>
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
 
-            {/* Non-spoiling undiscovered count badge */}
-            {mode === "kitchen" && remainingUndiscovered > 0 && (
-              <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#3B2B22] bg-[#140F0D] px-3 py-2 text-[11px] text-[#A99584]">
-                <Sparkles className="h-3.5 w-3.5 text-orange-400" />
-                <span>
-                  {remainingUndiscovered} secret{" "}
-                  {remainingUndiscovered === 1 ? "recipe" : "recipes"} still waiting to be
-                  discovered
-                </span>
+              {/* Category Filter Pills & Search */}
+              <div className="space-y-2 border-b border-[#30221B] px-3 py-2">
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter("all")}
+                    className={`min-h-[32px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                      categoryFilter === "all"
+                        ? "bg-[#EA580C] text-white"
+                        : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
+                    }`}
+                  >
+                    All ({activeOwnedIds.length})
+                  </button>
+                  {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => {
+                    const count = activeOwnedIds.filter((id) => ITEM_BY_ID[id]?.category === cat).length;
+                    if (count === 0) return null;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCategoryFilter(cat)}
+                        className={`min-h-[32px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                          categoryFilter === cat
+                            ? "bg-[#EA580C] text-white"
+                            : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
+                        }`}
+                      >
+                        {CATEGORY_META[cat].shortLabel} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeOwnedIds.length > 8 && (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8E7A6A]" />
+                    <input
+                      type="search"
+                      value={pantryQuery}
+                      onChange={(e) => setPantryQuery(e.target.value)}
+                      placeholder="Filter pantry…"
+                      aria-label="Filter discovered ingredients"
+                      className="w-full rounded-xl border border-[#3B2B22] bg-[#140F0D] py-1.5 pr-3 pl-8 text-xs text-amber-50 placeholder:text-[#8E7A6A] focus:border-orange-500 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </aside>
+
+              {/* Scrollable Pantry List/Grid (1 col on expanded mobile sidebar, 2 cols on desktop) */}
+              <div className="flex-1 overflow-y-auto p-2.5">
+                {pantryItems.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#9C8775]">
+                    No discovered ingredients match this filter.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                    {pantryItems.map((item) => {
+                      const isSelected = selectedItemId === item.id;
+                      const isKnownDeadEndWithSelected =
+                        selectedItemId !== null &&
+                        deadEndSet.has(makePairKey(selectedItemId, item.id));
+
+                      return (
+                        <div key={item.id} className="group relative flex">
+                          <button
+                            type="button"
+                            onPointerDown={(e) => handleStartPointerDrag(e, "pantry", item.id)}
+                            onClick={() => handleSelectOrCombine(item.id)}
+                            aria-pressed={isSelected}
+                            aria-label={`${item.name}. ${
+                              isSelected
+                                ? "Selected. Tap another item to combine."
+                                : selectedItemId
+                                  ? `Combine with ${selectedItem?.name ?? "selected item"}.`
+                                  : "Drag to workspace or tap to select."
+                            }`}
+                            style={{ touchAction: "pan-y" }}
+                            className={`flex min-h-[46px] w-full items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                              isSelected
+                                ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/50"
+                                : isKnownDeadEndWithSelected
+                                  ? "border-[#32241D] bg-[#16110E] text-[#8E7A6A]"
+                                  : "border-[#3B2B22] bg-[#241A14] text-amber-50 hover:border-orange-500/50 hover:bg-[#2F2119]"
+                            }`}
+                          >
+                            <span className="shrink-0 text-lg leading-none" aria-hidden="true">
+                              {item.emoji}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setInspectedItemId(item.id);
+                            }}
+                            aria-label={`Inspect ${item.name}`}
+                            className="absolute top-1/2 right-1 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#9C8775] opacity-80 transition hover:bg-[#3A2A20] hover:text-amber-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-amber-400"
+                          >
+                            <Info className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Non-spoiling undiscovered count badge */}
+                {mode === "kitchen" && remainingUndiscovered > 0 && (
+                  <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#3B2B22] bg-[#140F0D] px-3 py-2 text-[11px] text-[#A99584]">
+                    <Sparkles className="h-3.5 w-3.5 text-orange-400" />
+                    <span>
+                      {remainingUndiscovered} secret{" "}
+                      {remainingUndiscovered === 1 ? "recipe" : "recipes"} left
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
+        </div>
       </main>
 
       {/* Floating Pointer Drag Ghost (centered on the large icon) */}
