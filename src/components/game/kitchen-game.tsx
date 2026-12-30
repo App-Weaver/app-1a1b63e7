@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -14,15 +13,12 @@ import Link from "next/link";
 import {
   BookOpen,
   Calendar,
-  ChevronDown,
-  ChevronUp,
   Flame,
   Info,
   LayoutGrid,
   Lightbulb,
   LogIn,
   RotateCcw,
-  Search,
   Settings,
   Sparkles,
   Trash2,
@@ -100,56 +96,7 @@ interface DragState {
   currentY: number;
   active: boolean;
   hoveredTargetId: string | null;
-  overRemovalTray: boolean;
-}
-
-const WORKSPACE_SLOTS: ReadonlyArray<{ xPct: number; yPct: number }> = [
-  { xPct: 30, yPct: 42 },
-  { xPct: 70, yPct: 42 },
-  { xPct: 50, yPct: 28 },
-  { xPct: 50, yPct: 60 },
-  { xPct: 24, yPct: 64 },
-  { xPct: 76, yPct: 64 },
-  { xPct: 24, yPct: 26 },
-  { xPct: 76, yPct: 26 },
-  { xPct: 50, yPct: 44 },
-];
-
-function findNextOpenSlot(existing: WorkspaceToken[]): { xPct: number; yPct: number } {
-  for (const slot of WORKSPACE_SLOTS) {
-    const occupied = existing.some(
-      (tok) => Math.hypot(tok.xPct - slot.xPct, tok.yPct - slot.yPct) < 15,
-    );
-    if (!occupied) return slot;
-  }
-  let bestSlot = WORKSPACE_SLOTS[0];
-  let bestMinDist = -1;
-  for (const slot of WORKSPACE_SLOTS) {
-    const minDist = existing.reduce(
-      (acc, tok) => Math.min(acc, Math.hypot(tok.xPct - slot.xPct, tok.yPct - slot.yPct)),
-      Infinity,
-    );
-    if (minDist > bestMinDist) {
-      bestMinDist = minDist;
-      bestSlot = slot;
-    }
-  }
-  return bestSlot;
-}
-
-function subscribePhoneViewport(callback: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  const mql = window.matchMedia("(max-width: 1023px)");
-  mql.addEventListener("change", callback);
-  return () => mql.removeEventListener("change", callback);
-}
-
-function getPhoneViewportSnapshot(): boolean {
-  return window.matchMedia("(max-width: 1023px)").matches;
-}
-
-function getPhoneViewportServerSnapshot(): boolean {
-  return false;
+  overPantryDock: boolean;
 }
 
 const SPARK_OFFSETS = [
@@ -216,16 +163,9 @@ export function KitchenGame() {
   const [comboStreak, setComboStreak] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
-  // Pantry filter, search & mobile bottom tray state
+  // Pantry category filter & assistive announcement state
   const [categoryFilter, setCategoryFilter] = useState<ItemCategory | "all">("all");
-  const [pantryQuery, setPantryQuery] = useState("");
-  const [mobileTrayOpen, setMobileTrayOpen] = useState(false);
   const [trayAnnouncement, setTrayAnnouncement] = useState("");
-  const isPhoneViewport = useSyncExternalStore(
-    subscribePhoneViewport,
-    getPhoneViewportSnapshot,
-    getPhoneViewportServerSnapshot,
-  );
 
   // Unlimited free hints
   const [activeHint, setActiveHint] = useState<KitchenHint | null>(null);
@@ -244,7 +184,8 @@ export function KitchenGame() {
   } | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement | null>(null);
-  const mobileTrayRef = useRef<HTMLDivElement | null>(null);
+  const pantryDockRef = useRef<HTMLDivElement | null>(null);
+  const pantryScrollRef = useRef<HTMLDivElement | null>(null);
   const tokenRefs = useRef<Map<string, HTMLElement>>(new Map());
   const suppressNextClickRef = useRef(false);
   const hubBridgeRef = useRef<ReturnType<typeof createHubBridge> | null>(null);
@@ -425,7 +366,6 @@ export function KitchenGame() {
       if (e.key === "Escape") {
         setSelectedItemId(null);
         setActiveHint(null);
-        setMobileTrayOpen(false);
         setChaptersOpen(false);
         setLogOpen(false);
         setLeaderboardOpen(false);
@@ -803,56 +743,7 @@ export function KitchenGame() {
     [feedbackOpts, performCombination, selectedItemId, tokens],
   );
 
-  // Phone bottom tray tap-to-place & tap-to-combine handler (no dragging required)
-  const handlePhoneTrayItemTap = useCallback(
-    (itemId: string) => {
-      const item = ITEM_BY_ID[itemId];
-      if (!item) return;
-
-      if (selectedItemId === itemId) {
-        playTapSound(feedbackOpts);
-        setSelectedItemId(null);
-        setTrayAnnouncement(`Cleared selection of ${item.name}.`);
-        return;
-      }
-
-      if (selectedItemId) {
-        const firstId = selectedItemId;
-        const firstTok = tokens.find((t) => t.itemId === firstId);
-        setSelectedItemId(null);
-        performCombination(firstId, itemId, {
-          removeInstanceIds: firstTok ? [firstTok.instanceId] : undefined,
-          dropX: firstTok?.xPct ?? 50,
-          dropY: firstTok?.yPct ?? 46,
-        });
-        setMobileTrayOpen(false);
-        setTrayAnnouncement("Pantry tray collapsed.");
-        return;
-      }
-
-      if (tokens.length === 1 && tokens[0].itemId !== itemId) {
-        const solo = tokens[0];
-        performCombination(solo.itemId, itemId, {
-          removeInstanceIds: [solo.instanceId],
-          dropX: solo.xPct,
-          dropY: solo.yPct,
-        });
-        setMobileTrayOpen(false);
-        setTrayAnnouncement("Pantry tray collapsed.");
-        return;
-      }
-
-      playTapSound(feedbackOpts);
-      const slot = findNextOpenSlot(tokens);
-      placeItemOnWorkspace(itemId, slot.xPct, slot.yPct);
-      setSelectedItemId(itemId);
-      setMobileTrayOpen(false);
-      setTrayAnnouncement(`Placed ${item.name} on workspace. Pantry tray collapsed.`);
-    },
-    [feedbackOpts, performCombination, placeItemOnWorkspace, selectedItemId, tokens],
-  );
-
-  // Pointer drag start (desktop: pantry & workspace; phones: workspace removal drag only)
+  // Pointer drag start (both bottom Pantry dock items and Workspace tokens)
   const handleStartPointerDrag = useCallback(
     (
       e: ReactPointerEvent,
@@ -861,7 +752,6 @@ export function KitchenGame() {
       instanceId?: string,
     ) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
-      if (source === "pantry" && isPhoneViewport) return;
       setDragState({
         source,
         pointerType: e.pointerType,
@@ -873,10 +763,10 @@ export function KitchenGame() {
         currentY: e.clientY,
         active: false,
         hoveredTargetId: null,
-        overRemovalTray: false,
+        overPantryDock: false,
       });
     },
-    [isPhoneViewport],
+    [],
   );
 
   // Global pointer move / up listeners while dragging
@@ -900,14 +790,14 @@ export function KitchenGame() {
       return bestId;
     };
 
-    const isOverMobileTray = (clientX: number, clientY: number): boolean => {
-      const trayRect = mobileTrayRef.current?.getBoundingClientRect();
-      if (!trayRect) return false;
+    const isOverPantryDock = (clientX: number, clientY: number): boolean => {
+      const dockRect = pantryDockRef.current?.getBoundingClientRect();
+      if (!dockRect) return false;
       return (
-        clientX >= trayRect.left &&
-        clientX <= trayRect.right &&
-        clientY >= trayRect.top - 18 &&
-        clientY <= trayRect.bottom + 24
+        clientX >= dockRect.left &&
+        clientX <= dockRect.right &&
+        clientY >= dockRect.top - 12 &&
+        clientY <= dockRect.bottom + 24
       );
     };
 
@@ -917,11 +807,13 @@ export function KitchenGame() {
 
       if (!dragState.active) {
         if (dragState.source === "pantry" && dragState.pointerType === "touch") {
-          if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx) * 1.1) {
+          // Sliding left or right scrolls the horizontal pantry; cancel pending drag
+          if (Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy) * 1.1) {
             setDragState(null);
             return;
           }
-          if (!(Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15)) {
+          // Sliding up initiates dragging the ingredient onto the workspace
+          if (!(dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.15)) {
             return;
           }
         } else if (Math.hypot(dx, dy) <= 7) {
@@ -929,18 +821,9 @@ export function KitchenGame() {
         }
       }
 
-      const phoneRemovalMode = isPhoneViewport && dragState.source === "workspace";
-      if (!dragState.active && phoneRemovalMode) {
-        const item = ITEM_BY_ID[dragState.itemId];
-        setTrayAnnouncement(
-          `Pantry tray expanded as drop target. Release over tray to return ${
-            item?.name ?? "item"
-          } to pantry.`,
-        );
-      }
-
-      const overRemovalTray = phoneRemovalMode ? isOverMobileTray(e.clientX, e.clientY) : false;
-      const hoveredTargetId = phoneRemovalMode
+      const overPantryDock =
+        dragState.source === "workspace" ? isOverPantryDock(e.clientX, e.clientY) : false;
+      const hoveredTargetId = overPantryDock
         ? null
         : findHitToken(e.clientX, e.clientY, dragState.instanceId);
 
@@ -952,7 +835,7 @@ export function KitchenGame() {
               currentX: e.clientX,
               currentY: e.clientY,
               hoveredTargetId,
-              overRemovalTray,
+              overPantryDock,
             }
           : null,
       );
@@ -972,16 +855,9 @@ export function KitchenGame() {
         suppressNextClickRef.current = false;
       }, 0);
 
-      // Phone workspace drag: release over bottom tray removes item; anywhere else cancels removal
-      if (isPhoneViewport && current.source === "workspace") {
-        if (current.instanceId && isOverMobileTray(e.clientX, e.clientY)) {
-          removeWorkspaceToken(current.instanceId);
-        } else {
-          const item = ITEM_BY_ID[current.itemId];
-          setTrayAnnouncement(
-            `Removal cancelled. ${item?.name ?? "Item"} returned to workspace.`,
-          );
-        }
+      // Releasing a workspace item over the bottom pantry dock returns it to the pantry
+      if (current.source === "workspace" && current.instanceId && isOverPantryDock(e.clientX, e.clientY)) {
+        removeWorkspaceToken(current.instanceId);
         return;
       }
 
@@ -1050,7 +926,6 @@ export function KitchenGame() {
   }, [
     dragState,
     feedbackOpts,
-    isPhoneViewport,
     performCombination,
     placeItemOnWorkspace,
     removeWorkspaceToken,
@@ -1189,41 +1064,17 @@ export function KitchenGame() {
 
   // Filtered pantry items
   const pantryItems = useMemo(() => {
-    const q = pantryQuery.trim().toLowerCase();
     return ITEMS.filter((item) => {
       if (!activeOwnedSet.has(item.id)) return false;
       if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
-      if (q && !item.name.toLowerCase().includes(q) && !item.description.toLowerCase().includes(q)) {
-        return false;
-      }
       return true;
     });
-  }, [activeOwnedSet, categoryFilter, pantryQuery]);
+  }, [activeOwnedSet, categoryFilter]);
 
   const remainingUndiscovered = TOTAL_ITEMS - progress.discoveredIds.length;
   const draggedItem = dragState ? ITEM_BY_ID[dragState.itemId] : null;
   const selectedItem = selectedItemId ? ITEM_BY_ID[selectedItemId] : null;
-  const isPhoneRemovalDrag =
-    isPhoneViewport && Boolean(dragState?.active && dragState.source === "workspace");
-  const effectiveMobileTrayExpanded = mobileTrayOpen || isPhoneRemovalDrag;
-
-  const toggleMobileTray = useCallback(
-    (next?: boolean) => {
-      playTapSound(feedbackOpts);
-      setMobileTrayOpen((prev) => {
-        const resolved = typeof next === "boolean" ? next : !prev;
-        setTrayAnnouncement(
-          resolved
-            ? `Pantry tray expanded. Showing ${pantryItems.length} ${
-                pantryItems.length === 1 ? "ingredient" : "ingredients"
-              }.`
-            : "Pantry tray collapsed.",
-        );
-        return resolved;
-      });
-    },
-    [feedbackOpts, pantryItems.length],
-  );
+  const isWorkspaceDragActive = Boolean(dragState?.active && dragState.source === "workspace");
 
   return (
     <div
@@ -1362,8 +1213,8 @@ export function KitchenGame() {
         </div>
       </header>
 
-      {/* Main Responsive Kitchen Grid (phones: workspace + bottom slide-up tray; desktop: 2-column grid) */}
-      <main className="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-2 overflow-hidden p-2 pb-0 sm:p-4 sm:pb-0 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4 lg:pb-4">
+      {/* Main Kitchen Layout: Workspace on top, fixed 2-row horizontal Pantry dock at bottom */}
+      <main className="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-2 overflow-hidden p-2 pb-0 sm:p-4 sm:pb-0">
         {/* LEFT COLUMN: Chapter/Daily Strip + Sizzling Prep Workspace */}
         <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
           {/* Active Chapter Goal Bar OR Daily Special Banner */}
@@ -1462,16 +1313,9 @@ export function KitchenGame() {
             {/* Top Workspace Toolbar */}
             <div className="relative z-10 flex items-center justify-between gap-2 px-3 pt-2.5">
               <span className="rounded-full border border-[#3B2B22] bg-[#16110E]/85 px-2.5 py-1 text-[11px] font-medium text-[#C8B6A6]">
-                <span className="lg:hidden">
-                  {tokens.length === 0
-                    ? "Open Pantry below to place an ingredient"
-                    : "Tap two to combine · Drag down to remove"}
-                </span>
-                <span className="hidden lg:inline">
-                  {tokens.length === 0
-                    ? "Drag or tap ingredients from Pantry to cook"
-                    : "Drag two items together or tap two to combine"}
-                </span>
+                {tokens.length === 0
+                  ? "Slide an ingredient up from Pantry to cook"
+                  : "Drag two items together or tap two to combine"}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -1545,9 +1389,7 @@ export function KitchenGame() {
                         ? "Selected. Tap again to clear selection, or choose another item to combine."
                         : selectedItemId
                           ? `Combine with ${selectedItem?.name ?? "selected item"}.`
-                          : isPhoneViewport
-                            ? "Tap to select, or drag downward into the tray to remove."
-                            : "Drag icon or tap to combine."
+                          : "Drag icon to combine or drop into pantry to remove."
                     }`}
                     className="pointer-events-none flex flex-col items-center rounded-xl bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
                   >
@@ -1829,426 +1671,164 @@ export function KitchenGame() {
           )}
         </section>
 
-        {/* RIGHT SIDEBAR: full drag-first Pantry on desktop & large screens (phones use the bottom tray) */}
-        <div className="relative hidden min-h-0 lg:flex">
-          <aside
-            aria-label="Kitchen pantry inventory"
-            className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-3xl border border-[#3B2B22] bg-[#1A130F] shadow-xl"
-          >
-            <div className="flex min-h-0 flex-1 flex-col">
-              {/* Active Selection / Action Bar */}
-              <div className="border-b border-[#34251D] bg-[#211712] px-3 py-2.5">
-                {selectedItem ? (
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5 text-xs">
-                      <span className="truncate rounded-lg bg-orange-500/25 px-2 py-1 font-bold text-amber-100">
-                        {selectedItem.emoji} {selectedItem.name}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedItemId(null)}
-                      className="min-h-[34px] shrink-0 rounded-lg border border-[#4A362A] bg-[#2B1F18] px-2.5 text-[11px] font-semibold text-amber-100 hover:bg-[#3A2A20] focus-visible:outline-2 focus-visible:outline-amber-400"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <div className="min-w-0">
-                        <h2 className="truncate text-xs font-extrabold tracking-wide text-amber-50 uppercase">
-                          {mode === "daily" ? "Daily Pantry" : "Kitchen Pantry"}
-                        </h2>
-                        <p className="truncate text-[11px] text-[#C8B6A6]">
-                          {mode === "daily"
-                            ? `${dailyOwnedIds.length} ready`
-                            : `${progress.discoveredIds.length}/${TOTAL_ITEMS} · ${remainingUndiscovered} left`}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRequestHint}
-                      className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400"
-                    >
-                      <Lightbulb className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Hint</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+        {/* FIXED-SIZE BOTTOM PANTRY DOCK: 2 rows, horizontal scroll, slide up to drag, slide left/right to scroll */}
+        <aside
+          ref={pantryDockRef}
+          aria-label="Kitchen pantry inventory"
+          className={`relative z-20 -mx-2 shrink-0 overflow-hidden rounded-t-3xl border-t border-x px-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.65)] transition-colors duration-150 sm:mx-0 sm:rounded-3xl sm:border sm:mb-2 ${
+            isWorkspaceDragActive && dragState?.overPantryDock
+              ? "border-amber-400 bg-[#3B1E10]"
+              : isWorkspaceDragActive
+                ? "border-orange-500/75 bg-[#24160F]"
+                : "border-[#3E2D23] bg-[#1A130F]"
+          }`}
+        >
+          {/* Compact Top Bar: Count, Category Filter Pills, Selection Clear, Free Hint */}
+          <div className="flex items-center gap-2 border-b border-[#30221B] bg-[#211712] px-3 py-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <h2 className="text-[11px] font-extrabold tracking-wide text-amber-50 uppercase">
+                {isWorkspaceDragActive && dragState?.overPantryDock
+                  ? "Drop to Remove"
+                  : mode === "daily"
+                    ? "Daily Pantry"
+                    : "Pantry"}
+              </h2>
+              <span className="rounded-md border border-[#3B2B22] bg-[#140F0D] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C8B6A6]">
+                {mode === "daily"
+                  ? `${dailyOwnedIds.length}`
+                  : `${progress.discoveredIds.length}/${TOTAL_ITEMS}`}
+              </span>
+              {mode === "kitchen" && remainingUndiscovered > 0 && (
+                <span className="hidden items-center gap-1 text-[10px] text-[#A99584] sm:inline-flex">
+                  <Sparkles className="h-3 w-3 text-orange-400" aria-hidden="true" />
+                  {remainingUndiscovered} left
+                </span>
+              )}
+            </div>
 
-              {/* Category Filter Pills & Search */}
-              <div className="space-y-2 border-b border-[#30221B] px-3 py-2">
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            <div
+              className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain py-0.5"
+              style={{ touchAction: "pan-x" }}
+            >
+              <button
+                type="button"
+                onClick={() => setCategoryFilter("all")}
+                className={`min-h-[30px] shrink-0 rounded-lg px-2 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  categoryFilter === "all"
+                    ? "bg-[#EA580C] text-white"
+                    : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
+                }`}
+              >
+                All ({activeOwnedIds.length})
+              </button>
+              {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => {
+                const count = activeOwnedIds.filter((id) => ITEM_BY_ID[id]?.category === cat).length;
+                if (count === 0) return null;
+                return (
                   <button
+                    key={cat}
                     type="button"
-                    onClick={() => setCategoryFilter("all")}
-                    className={`min-h-[32px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                      categoryFilter === "all"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`min-h-[30px] shrink-0 rounded-lg px-2 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                      categoryFilter === cat
                         ? "bg-[#EA580C] text-white"
                         : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
                     }`}
                   >
-                    All ({activeOwnedIds.length})
+                    {CATEGORY_META[cat].shortLabel} ({count})
                   </button>
-                  {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => {
-                    const count = activeOwnedIds.filter((id) => ITEM_BY_ID[id]?.category === cat).length;
-                    if (count === 0) return null;
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setCategoryFilter(cat)}
-                        className={`min-h-[32px] shrink-0 rounded-lg px-2.5 text-[11px] font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                          categoryFilter === cat
-                            ? "bg-[#EA580C] text-white"
-                            : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
-                        }`}
-                      >
-                        {CATEGORY_META[cat].shortLabel} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {activeOwnedIds.length > 8 && (
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8E7A6A]" />
-                    <input
-                      type="search"
-                      value={pantryQuery}
-                      onChange={(e) => setPantryQuery(e.target.value)}
-                      placeholder="Filter pantry…"
-                      aria-label="Filter discovered ingredients"
-                      className="w-full rounded-xl border border-[#3B2B22] bg-[#140F0D] py-1.5 pr-3 pl-8 text-xs text-amber-50 placeholder:text-[#8E7A6A] focus:border-orange-500 focus:outline-none"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Scrollable Pantry Grid */}
-              <div className="flex-1 overflow-y-auto overscroll-contain p-2.5">
-                {pantryItems.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-[#9C8775]">
-                    No discovered ingredients match this filter.
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    {pantryItems.map((item) => {
-                      const isSelected = selectedItemId === item.id;
-                      const isKnownDeadEndWithSelected =
-                        selectedItemId !== null &&
-                        deadEndSet.has(makePairKey(selectedItemId, item.id));
-
-                      return (
-                        <div key={item.id} className="group relative flex">
-                          <button
-                            type="button"
-                            onPointerDown={(e) => handleStartPointerDrag(e, "pantry", item.id)}
-                            onClick={() => handleSelectOrCombine(item.id)}
-                            aria-pressed={isSelected}
-                            aria-label={`${item.name}. ${
-                              isSelected
-                                ? "Selected. Tap another item to combine."
-                                : selectedItemId
-                                  ? `Combine with ${selectedItem?.name ?? "selected item"}.`
-                                  : "Drag to workspace or tap to select."
-                            }`}
-                            style={{ touchAction: "pan-y" }}
-                            className={`flex min-h-[46px] w-full touch-pan-y items-center gap-2 rounded-xl border px-2.5 py-2 pr-8 text-left text-xs font-semibold select-none transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                              isSelected
-                                ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/50"
-                                : isKnownDeadEndWithSelected
-                                  ? "border-[#32241D] bg-[#16110E] text-[#8E7A6A]"
-                                  : "border-[#3B2B22] bg-[#241A14] text-amber-50 hover:border-orange-500/50 hover:bg-[#2F2119]"
-                            }`}
-                          >
-                            <span className="shrink-0 text-lg leading-none" aria-hidden="true">
-                              {item.emoji}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setInspectedItemId(item.id);
-                            }}
-                            aria-label={`Inspect ${item.name}`}
-                            className="absolute top-1/2 right-1 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#9C8775] opacity-80 transition hover:bg-[#3A2A20] hover:text-amber-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-amber-400"
-                          >
-                            <Info className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Non-spoiling undiscovered count badge */}
-                {mode === "kitchen" && remainingUndiscovered > 0 && (
-                  <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#3B2B22] bg-[#140F0D] px-3 py-2 text-[11px] text-[#A99584]">
-                    <Sparkles className="h-3.5 w-3.5 text-orange-400" />
-                    <span>
-                      {remainingUndiscovered} secret{" "}
-                      {remainingUndiscovered === 1 ? "recipe" : "recipes"} left
-                    </span>
-                  </div>
-                )}
-              </div>
+                );
+              })}
             </div>
-          </aside>
-        </div>
 
-        {/* PHONE-ONLY BOTTOM SLIDE-UP PANTRY TRAY (tap-to-place/combine; drag-down-to-remove drop target) */}
-        <div
-          ref={mobileTrayRef}
-          className={`relative z-20 -mx-2 shrink-0 overflow-hidden rounded-t-3xl border-t border-x px-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.65)] transition-colors duration-150 sm:-mx-4 lg:hidden ${
-            isPhoneRemovalDrag
-              ? dragState?.overRemovalTray
-                ? "border-amber-400 bg-[#3B1E10]"
-                : "border-orange-500/80 bg-[#26160E]"
-              : "border-[#3E2D23] bg-[#1A130F]"
-          }`}
-        >
-          {/* Visible Handle & Always-Reachable Tray Controls */}
-          <div className="px-3 pt-2 pb-1.5">
-            <div className="mx-auto mb-1.5 h-1 w-10 rounded-full bg-[#5C4436]" aria-hidden="true" />
-            <div className="flex items-center gap-2">
+            {selectedItem && (
               <button
                 type="button"
-                onClick={() => toggleMobileTray()}
-                aria-expanded={effectiveMobileTrayExpanded}
-                aria-controls="mobile-pantry-tray-body"
-                aria-label={
-                  effectiveMobileTrayExpanded
-                    ? "Collapse pantry tray"
-                    : "Expand pantry tray to pick ingredients"
-                }
-                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 rounded-2xl border border-[#3F2D23] bg-[#241A14] px-3 py-1.5 text-left transition hover:bg-[#2F2119] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-amber-400"
+                onClick={() => {
+                  playTapSound(feedbackOpts);
+                  setSelectedItemId(null);
+                  setTrayAnnouncement(`Cleared selection of ${selectedItem.name}.`);
+                }}
+                aria-label={`Clear selected ingredient ${selectedItem.name}`}
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl border border-amber-400/70 bg-[#3B2114] px-2 text-xs font-bold text-amber-100 transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
               >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EA580C]/20 text-orange-400"
-                    aria-hidden="true"
-                  >
-                    {effectiveMobileTrayExpanded ? (
-                      <ChevronDown className="h-4 w-4" />
-                    ) : (
-                      <ChevronUp className="h-4 w-4" />
-                    )}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-extrabold tracking-wide text-amber-50 uppercase">
-                      {isPhoneRemovalDrag
-                        ? dragState?.overRemovalTray
-                          ? "Release to Remove"
-                          : "Drop Here to Remove"
-                        : mode === "daily"
-                          ? "Daily Pantry"
-                          : "Pantry"}
-                    </p>
-                    <p className="truncate text-[11px] text-[#C8B6A6]">
-                      {mode === "daily"
-                        ? `${dailyOwnedIds.length} ready`
-                        : `${progress.discoveredIds.length}/${TOTAL_ITEMS} · ${remainingUndiscovered} undiscovered`}
-                    </p>
-                  </div>
-                </div>
-                <span className="shrink-0 rounded-lg border border-[#4A362A] bg-[#1A130F] px-2 py-0.5 text-[11px] font-bold text-amber-200">
-                  {effectiveMobileTrayExpanded ? "Hide" : "Open"}
-                </span>
+                <span aria-hidden="true">{selectedItem.emoji}</span>
+                <X className="h-3.5 w-3.5 text-amber-300" />
               </button>
+            )}
 
-              {selectedItem && !isPhoneRemovalDrag && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTapSound(feedbackOpts);
-                    setSelectedItemId(null);
-                    setTrayAnnouncement(`Cleared selection of ${selectedItem.name}.`);
-                  }}
-                  aria-label={`Clear selected ingredient ${selectedItem.name}`}
-                  className="inline-flex min-h-[44px] max-w-[116px] shrink-0 items-center gap-1 rounded-2xl border border-amber-400/70 bg-[#3B2114] px-2.5 text-xs font-bold text-amber-100 transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
-                >
-                  <span aria-hidden="true">{selectedItem.emoji}</span>
-                  <X className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleRequestHint}
-                aria-label="Get a free hint"
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-2xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
-              >
-                <Lightbulb className="h-4 w-4 text-amber-400" />
-                <span>Hint</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleRequestHint}
+              aria-label="Get a free hint"
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl border border-amber-400/45 bg-amber-500/15 px-2.5 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
+            >
+              <Lightbulb className="h-3.5 w-3.5 text-amber-400" />
+              <span>Hint</span>
+            </button>
           </div>
 
-          {/* Collapsible / Auto-Expandable Tray Body */}
+          {/* Fixed-Height 2-Row Horizontally Scrolling Ingredient Strip */}
           <div
-            id="mobile-pantry-tray-body"
-            aria-hidden={!effectiveMobileTrayExpanded}
-            className={`overflow-hidden transition-[max-height,opacity] duration-200 ease-out ${
-              effectiveMobileTrayExpanded
-                ? "max-h-[52dvh] opacity-100"
-                : "pointer-events-none max-h-0 opacity-0"
-            }`}
+            ref={pantryScrollRef}
+            onWheel={(e) => {
+              if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && pantryScrollRef.current) {
+                pantryScrollRef.current.scrollLeft += e.deltaY;
+              }
+            }}
+            style={{ touchAction: "pan-x" }}
+            className="h-[152px] overflow-x-auto overflow-y-hidden overscroll-x-contain px-3 py-2"
           >
-            {isPhoneRemovalDrag ? (
-              <div className="px-3 pt-1 pb-3">
-                <div
-                  className={`flex min-h-[124px] flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition-colors duration-150 ${
-                    dragState?.overRemovalTray
-                      ? "border-amber-300 bg-orange-500/25 text-amber-50"
-                      : "border-orange-500/60 bg-[#16100D]/80 text-amber-100"
-                  }`}
-                >
-                  <Trash2
-                    className={`h-6 w-6 transition-transform duration-150 ${
-                      dragState?.overRemovalTray
-                        ? "scale-110 text-amber-300"
-                        : "text-orange-400"
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <p className="text-sm font-bold">
-                    {dragState?.overRemovalTray
-                      ? `Release to return ${draggedItem?.name ?? "item"} to pantry`
-                      : `Drop ${draggedItem?.name ?? "item"} here to remove`}
-                  </p>
-                  <p className="text-[11px] text-[#C8B6A6]">
-                    Release anywhere else to keep it on the board
-                  </p>
-                </div>
+            {pantryItems.length === 0 ? (
+              <div className="flex h-full items-center justify-center">
+                <p className="text-xs text-[#9C8775]">
+                  No discovered ingredients in this category yet.
+                </p>
               </div>
             ) : (
-              <div className="flex max-h-[50dvh] flex-col border-t border-[#30221B]">
-                {/* Category Filter Pills & Search */}
-                <div className="space-y-2 border-b border-[#30221B] px-3 py-2">
-                  <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+              <div className="grid h-full w-max grid-flow-col grid-rows-2 auto-cols-[88px] gap-2 sm:auto-cols-[96px]">
+                {pantryItems.map((item) => {
+                  const isSelected = selectedItemId === item.id;
+                  const isKnownDeadEndWithSelected =
+                    selectedItemId !== null &&
+                    deadEndSet.has(makePairKey(selectedItemId, item.id));
+
+                  return (
                     <button
+                      key={item.id}
                       type="button"
-                      tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
-                      onClick={() => setCategoryFilter("all")}
-                      className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                        categoryFilter === "all"
-                          ? "bg-[#EA580C] text-white"
-                          : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
+                      onPointerDown={(e) => handleStartPointerDrag(e, "pantry", item.id)}
+                      onClick={() => handleSelectOrCombine(item.id)}
+                      aria-pressed={isSelected}
+                      aria-label={`${item.name}. ${
+                        isSelected
+                          ? "Selected. Tap again to clear selection, or pick another item to combine."
+                          : selectedItemId
+                            ? `Combine with ${selectedItem?.name ?? "selected item"}.`
+                            : "Slide up to drag onto workspace, or tap to select."
+                      }`}
+                      style={{ touchAction: "pan-x" }}
+                      className={`flex h-[64px] w-full touch-pan-x flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-1 text-center select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        isSelected
+                          ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/70 shadow-md shadow-amber-950/60"
+                          : isKnownDeadEndWithSelected
+                            ? "border-[#32241D] bg-[#15100D] text-[#8E7A6A]"
+                            : "border-[#3B2B22] bg-[#241A14] text-amber-50 hover:border-orange-500/50 hover:bg-[#2F2119]"
                       }`}
                     >
-                      All ({activeOwnedIds.length})
-                    </button>
-                    {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => {
-                      const count = activeOwnedIds.filter(
-                        (id) => ITEM_BY_ID[id]?.category === cat,
-                      ).length;
-                      if (count === 0) return null;
-                      return (
-                        <button
-                          key={cat}
-                          type="button"
-                          tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
-                          onClick={() => setCategoryFilter(cat)}
-                          className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                            categoryFilter === cat
-                              ? "bg-[#EA580C] text-white"
-                              : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
-                          }`}
-                        >
-                          {CATEGORY_META[cat].shortLabel} ({count})
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {activeOwnedIds.length > 8 && (
-                    <div className="relative">
-                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8E7A6A]" />
-                      <input
-                        type="search"
-                        tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
-                        value={pantryQuery}
-                        onChange={(e) => setPantryQuery(e.target.value)}
-                        placeholder="Filter pantry…"
-                        aria-label="Filter discovered ingredients"
-                        className="min-h-[40px] w-full rounded-xl border border-[#3B2B22] bg-[#140F0D] py-1.5 pr-3 pl-8 text-xs text-amber-50 placeholder:text-[#8E7A6A] focus:border-orange-500 focus:outline-none"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Scrollable Touch-Friendly Ingredient Grid (tap-to-place & combine, no drag) */}
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-                  {pantryItems.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-[#9C8775]">
-                      No discovered ingredients match this filter.
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                      {pantryItems.map((item) => {
-                        const isSelected = selectedItemId === item.id;
-                        const isKnownDeadEndWithSelected =
-                          selectedItemId !== null &&
-                          deadEndSet.has(makePairKey(selectedItemId, item.id));
-
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
-                            onClick={() => handlePhoneTrayItemTap(item.id)}
-                            aria-pressed={isSelected}
-                            aria-label={`${item.name}. ${
-                              isSelected
-                                ? "Selected. Tap again to clear selection."
-                                : selectedItemId
-                                  ? `Tap to combine with ${selectedItem?.name ?? "selected item"}.`
-                                  : tokens.length === 1 && tokens[0].itemId !== item.id
-                                    ? `Tap to combine with ${ITEM_BY_ID[tokens[0].itemId]?.name ?? "item on workspace"}.`
-                                    : "Tap to place on workspace."
-                            }`}
-                            className={`flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-center transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                              isSelected
-                                ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/70 shadow-md shadow-amber-950/60"
-                                : isKnownDeadEndWithSelected
-                                  ? "border-[#32241D] bg-[#15100D] text-[#8E7A6A]"
-                                  : "border-[#3B2B22] bg-[#241A14] text-amber-50 hover:border-orange-500/50 hover:bg-[#2F2119]"
-                            }`}
-                          >
-                            <span className="text-2xl leading-none" aria-hidden="true">
-                              {item.emoji}
-                            </span>
-                            <span className="w-full truncate text-[11px] leading-tight font-semibold">
-                              {item.name}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Non-spoiling undiscovered count badge */}
-                  {mode === "kitchen" && remainingUndiscovered > 0 && (
-                    <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#3B2B22] bg-[#140F0D] px-3 py-2 text-[11px] text-[#A99584]">
-                      <Sparkles className="h-3.5 w-3.5 text-orange-400" />
-                      <span>
-                        {remainingUndiscovered} undiscovered{" "}
-                        {remainingUndiscovered === 1 ? "item" : "items"} remaining
+                      <span className="text-2xl leading-none" aria-hidden="true">
+                        {item.emoji}
                       </span>
-                    </div>
-                  )}
-                </div>
+                      <span className="w-full truncate text-[11px] leading-tight font-semibold">
+                        {item.name}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
-        </div>
+        </aside>
       </main>
 
       {/* Floating Pointer Drag Ghost (centered on the large icon) */}
