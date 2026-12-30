@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -13,8 +14,8 @@ import Link from "next/link";
 import {
   BookOpen,
   Calendar,
-  ChevronLeft,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Info,
   LayoutGrid,
@@ -99,6 +100,56 @@ interface DragState {
   currentY: number;
   active: boolean;
   hoveredTargetId: string | null;
+  overRemovalTray: boolean;
+}
+
+const WORKSPACE_SLOTS: ReadonlyArray<{ xPct: number; yPct: number }> = [
+  { xPct: 30, yPct: 42 },
+  { xPct: 70, yPct: 42 },
+  { xPct: 50, yPct: 28 },
+  { xPct: 50, yPct: 60 },
+  { xPct: 24, yPct: 64 },
+  { xPct: 76, yPct: 64 },
+  { xPct: 24, yPct: 26 },
+  { xPct: 76, yPct: 26 },
+  { xPct: 50, yPct: 44 },
+];
+
+function findNextOpenSlot(existing: WorkspaceToken[]): { xPct: number; yPct: number } {
+  for (const slot of WORKSPACE_SLOTS) {
+    const occupied = existing.some(
+      (tok) => Math.hypot(tok.xPct - slot.xPct, tok.yPct - slot.yPct) < 15,
+    );
+    if (!occupied) return slot;
+  }
+  let bestSlot = WORKSPACE_SLOTS[0];
+  let bestMinDist = -1;
+  for (const slot of WORKSPACE_SLOTS) {
+    const minDist = existing.reduce(
+      (acc, tok) => Math.min(acc, Math.hypot(tok.xPct - slot.xPct, tok.yPct - slot.yPct)),
+      Infinity,
+    );
+    if (minDist > bestMinDist) {
+      bestMinDist = minDist;
+      bestSlot = slot;
+    }
+  }
+  return bestSlot;
+}
+
+function subscribePhoneViewport(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const mql = window.matchMedia("(max-width: 1023px)");
+  mql.addEventListener("change", callback);
+  return () => mql.removeEventListener("change", callback);
+}
+
+function getPhoneViewportSnapshot(): boolean {
+  return window.matchMedia("(max-width: 1023px)").matches;
+}
+
+function getPhoneViewportServerSnapshot(): boolean {
+  return false;
 }
 
 const SPARK_OFFSETS = [
@@ -165,10 +216,16 @@ export function KitchenGame() {
   const [comboStreak, setComboStreak] = useState(0);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
-  // Pantry filter, search & mobile sidebar expand state
+  // Pantry filter, search & mobile bottom tray state
   const [categoryFilter, setCategoryFilter] = useState<ItemCategory | "all">("all");
   const [pantryQuery, setPantryQuery] = useState("");
-  const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
+  const [mobileTrayOpen, setMobileTrayOpen] = useState(false);
+  const [trayAnnouncement, setTrayAnnouncement] = useState("");
+  const isPhoneViewport = useSyncExternalStore(
+    subscribePhoneViewport,
+    getPhoneViewportSnapshot,
+    getPhoneViewportServerSnapshot,
+  );
 
   // Unlimited free hints
   const [activeHint, setActiveHint] = useState<KitchenHint | null>(null);
@@ -187,6 +244,7 @@ export function KitchenGame() {
   } | null>(null);
 
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const mobileTrayRef = useRef<HTMLDivElement | null>(null);
   const tokenRefs = useRef<Map<string, HTMLElement>>(new Map());
   const suppressNextClickRef = useRef(false);
   const hubBridgeRef = useRef<ReturnType<typeof createHubBridge> | null>(null);
@@ -367,7 +425,7 @@ export function KitchenGame() {
       if (e.key === "Escape") {
         setSelectedItemId(null);
         setActiveHint(null);
-        setMobileSidebarExpanded(false);
+        setMobileTrayOpen(false);
         setChaptersOpen(false);
         setLogOpen(false);
         setLeaderboardOpen(false);
@@ -689,11 +747,36 @@ export function KitchenGame() {
     ],
   );
 
-  // Tap/Click/Keyboard selection handler
+  const removeWorkspaceToken = useCallback(
+    (instanceId: string) => {
+      const target = tokens.find((t) => t.instanceId === instanceId);
+      if (!target) return;
+      const item = ITEM_BY_ID[target.itemId];
+      playTapSound(feedbackOpts);
+      setTokens((prev) => {
+        const next = prev.filter((t) => t.instanceId !== instanceId);
+        if (selectedItemId === target.itemId && !next.some((t) => t.itemId === target.itemId)) {
+          setSelectedItemId(null);
+        }
+        return next;
+      });
+      if (item) {
+        setTrayAnnouncement(`Returned ${item.name} to pantry.`);
+      }
+    },
+    [feedbackOpts, selectedItemId, tokens],
+  );
+
+  // Tap/Click/Keyboard selection handler (workspace tokens + desktop pantry)
   const handleSelectOrCombine = useCallback(
     (itemId: string, instanceId?: string) => {
       if (suppressNextClickRef.current) {
         suppressNextClickRef.current = false;
+        return;
+      }
+      if (selectedItemId === itemId) {
+        playTapSound(feedbackOpts);
+        setSelectedItemId(null);
         return;
       }
       if (!selectedItemId) {
@@ -707,16 +790,69 @@ export function KitchenGame() {
 
       // Find drop coordinates near target token if available
       const tok = instanceId ? tokens.find((t) => t.instanceId === instanceId) : undefined;
+      const firstTok = tokens.find(
+        (t) => t.itemId === firstId && t.instanceId !== instanceId,
+      );
+      const removeIds = [instanceId, firstTok?.instanceId].filter((id): id is string => Boolean(id));
       performCombination(firstId, itemId, {
-        removeInstanceIds: instanceId ? [instanceId] : undefined,
-        dropX: tok?.xPct ?? 50,
-        dropY: tok?.yPct ?? 50,
+        removeInstanceIds: removeIds.length > 0 ? removeIds : undefined,
+        dropX: tok?.xPct ?? firstTok?.xPct ?? 50,
+        dropY: tok?.yPct ?? firstTok?.yPct ?? 50,
       });
     },
     [feedbackOpts, performCombination, selectedItemId, tokens],
   );
 
-  // Pointer drag start (for both Pantry items and Workspace tokens)
+  // Phone bottom tray tap-to-place & tap-to-combine handler (no dragging required)
+  const handlePhoneTrayItemTap = useCallback(
+    (itemId: string) => {
+      const item = ITEM_BY_ID[itemId];
+      if (!item) return;
+
+      if (selectedItemId === itemId) {
+        playTapSound(feedbackOpts);
+        setSelectedItemId(null);
+        setTrayAnnouncement(`Cleared selection of ${item.name}.`);
+        return;
+      }
+
+      if (selectedItemId) {
+        const firstId = selectedItemId;
+        const firstTok = tokens.find((t) => t.itemId === firstId);
+        setSelectedItemId(null);
+        performCombination(firstId, itemId, {
+          removeInstanceIds: firstTok ? [firstTok.instanceId] : undefined,
+          dropX: firstTok?.xPct ?? 50,
+          dropY: firstTok?.yPct ?? 46,
+        });
+        setMobileTrayOpen(false);
+        setTrayAnnouncement("Pantry tray collapsed.");
+        return;
+      }
+
+      if (tokens.length === 1 && tokens[0].itemId !== itemId) {
+        const solo = tokens[0];
+        performCombination(solo.itemId, itemId, {
+          removeInstanceIds: [solo.instanceId],
+          dropX: solo.xPct,
+          dropY: solo.yPct,
+        });
+        setMobileTrayOpen(false);
+        setTrayAnnouncement("Pantry tray collapsed.");
+        return;
+      }
+
+      playTapSound(feedbackOpts);
+      const slot = findNextOpenSlot(tokens);
+      placeItemOnWorkspace(itemId, slot.xPct, slot.yPct);
+      setSelectedItemId(itemId);
+      setMobileTrayOpen(false);
+      setTrayAnnouncement(`Placed ${item.name} on workspace. Pantry tray collapsed.`);
+    },
+    [feedbackOpts, performCombination, placeItemOnWorkspace, selectedItemId, tokens],
+  );
+
+  // Pointer drag start (desktop: pantry & workspace; phones: workspace removal drag only)
   const handleStartPointerDrag = useCallback(
     (
       e: ReactPointerEvent,
@@ -725,6 +861,7 @@ export function KitchenGame() {
       instanceId?: string,
     ) => {
       if (e.button !== 0 && e.pointerType === "mouse") return;
+      if (source === "pantry" && isPhoneViewport) return;
       setDragState({
         source,
         pointerType: e.pointerType,
@@ -736,9 +873,10 @@ export function KitchenGame() {
         currentY: e.clientY,
         active: false,
         hoveredTargetId: null,
+        overRemovalTray: false,
       });
     },
-    [],
+    [isPhoneViewport],
   );
 
   // Global pointer move / up listeners while dragging
@@ -762,18 +900,27 @@ export function KitchenGame() {
       return bestId;
     };
 
+    const isOverMobileTray = (clientX: number, clientY: number): boolean => {
+      const trayRect = mobileTrayRef.current?.getBoundingClientRect();
+      if (!trayRect) return false;
+      return (
+        clientX >= trayRect.left &&
+        clientX <= trayRect.right &&
+        clientY >= trayRect.top - 18 &&
+        clientY <= trayRect.bottom + 24
+      );
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
 
       if (!dragState.active) {
         if (dragState.source === "pantry" && dragState.pointerType === "touch") {
-          // Let vertical touch swipes scroll the pantry list without accidentally dragging
           if (Math.abs(dy) > 8 && Math.abs(dy) >= Math.abs(dx) * 1.1) {
             setDragState(null);
             return;
           }
-          // Require a clear horizontal drag toward the board to start dragging from the pantry
           if (!(Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15)) {
             return;
           }
@@ -782,11 +929,21 @@ export function KitchenGame() {
         }
       }
 
-      if (!dragState.active && dragState.source === "pantry") {
-        setMobileSidebarExpanded(false);
+      const phoneRemovalMode = isPhoneViewport && dragState.source === "workspace";
+      if (!dragState.active && phoneRemovalMode) {
+        const item = ITEM_BY_ID[dragState.itemId];
+        setTrayAnnouncement(
+          `Pantry tray expanded as drop target. Release over tray to return ${
+            item?.name ?? "item"
+          } to pantry.`,
+        );
       }
 
-      const hoveredTargetId = findHitToken(e.clientX, e.clientY, dragState.instanceId);
+      const overRemovalTray = phoneRemovalMode ? isOverMobileTray(e.clientX, e.clientY) : false;
+      const hoveredTargetId = phoneRemovalMode
+        ? null
+        : findHitToken(e.clientX, e.clientY, dragState.instanceId);
+
       setDragState((prev) =>
         prev
           ? {
@@ -795,6 +952,7 @@ export function KitchenGame() {
               currentX: e.clientX,
               currentY: e.clientY,
               hoveredTargetId,
+              overRemovalTray,
             }
           : null,
       );
@@ -813,6 +971,19 @@ export function KitchenGame() {
       window.setTimeout(() => {
         suppressNextClickRef.current = false;
       }, 0);
+
+      // Phone workspace drag: release over bottom tray removes item; anywhere else cancels removal
+      if (isPhoneViewport && current.source === "workspace") {
+        if (current.instanceId && isOverMobileTray(e.clientX, e.clientY)) {
+          removeWorkspaceToken(current.instanceId);
+        } else {
+          const item = ITEM_BY_ID[current.itemId];
+          setTrayAnnouncement(
+            `Removal cancelled. ${item?.name ?? "Item"} returned to workspace.`,
+          );
+        }
+        return;
+      }
 
       const targetInstanceId = findHitToken(e.clientX, e.clientY, current.instanceId);
       const wsRect = workspaceRef.current?.getBoundingClientRect();
@@ -876,7 +1047,15 @@ export function KitchenGame() {
       window.removeEventListener("pointercancel", onPointerUp);
       window.removeEventListener("touchmove", onTouchMove);
     };
-  }, [dragState, feedbackOpts, performCombination, placeItemOnWorkspace, tokens]);
+  }, [
+    dragState,
+    feedbackOpts,
+    isPhoneViewport,
+    performCombination,
+    placeItemOnWorkspace,
+    removeWorkspaceToken,
+    tokens,
+  ]);
 
   // Lock page scrolling while the crafting board is active
   useEffect(() => {
@@ -1024,13 +1203,38 @@ export function KitchenGame() {
   const remainingUndiscovered = TOTAL_ITEMS - progress.discoveredIds.length;
   const draggedItem = dragState ? ITEM_BY_ID[dragState.itemId] : null;
   const selectedItem = selectedItemId ? ITEM_BY_ID[selectedItemId] : null;
+  const isPhoneRemovalDrag =
+    isPhoneViewport && Boolean(dragState?.active && dragState.source === "workspace");
+  const effectiveMobileTrayExpanded = mobileTrayOpen || isPhoneRemovalDrag;
+
+  const toggleMobileTray = useCallback(
+    (next?: boolean) => {
+      playTapSound(feedbackOpts);
+      setMobileTrayOpen((prev) => {
+        const resolved = typeof next === "boolean" ? next : !prev;
+        setTrayAnnouncement(
+          resolved
+            ? `Pantry tray expanded. Showing ${pantryItems.length} ${
+                pantryItems.length === 1 ? "ingredient" : "ingredients"
+              }.`
+            : "Pantry tray collapsed.",
+        );
+        return resolved;
+      });
+    },
+    [feedbackOpts, pantryItems.length],
+  );
 
   return (
     <div
-      className={`flex h-dvh flex-col overflow-hidden overscroll-none bg-[#120E0C] text-[#FAF5EE] ${
+      className={`flex h-dvh flex-col overflow-hidden overscroll-none bg-[#120E0C] pt-[env(safe-area-inset-top)] text-[#FAF5EE] ${
         settings.reducedMotionOverride ? "reduced-motion-active" : ""
       }`}
     >
+      {/* Assistive Technology Live Announcements for Tray & Removal */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {trayAnnouncement}
+      </div>
       {/* Top Compact Header */}
       <header className="z-30 shrink-0 border-b border-[#34251D] bg-[#16110E]/95 px-3 py-2 backdrop-blur-md sm:px-5">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
@@ -1158,8 +1362,8 @@ export function KitchenGame() {
         </div>
       </header>
 
-      {/* Main Responsive Kitchen Grid (mobile: board + thin vertical icon sidebar; desktop: 2-column grid) */}
-      <main className="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-row gap-2 overflow-hidden p-2 sm:p-4 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4">
+      {/* Main Responsive Kitchen Grid (phones: workspace + bottom slide-up tray; desktop: 2-column grid) */}
+      <main className="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-2 overflow-hidden p-2 pb-0 sm:p-4 sm:pb-0 lg:grid lg:grid-cols-[1fr_360px] lg:gap-4 lg:pb-4">
         {/* LEFT COLUMN: Chapter/Daily Strip + Sizzling Prep Workspace */}
         <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-hidden">
           {/* Active Chapter Goal Bar OR Daily Special Banner */}
@@ -1258,9 +1462,16 @@ export function KitchenGame() {
             {/* Top Workspace Toolbar */}
             <div className="relative z-10 flex items-center justify-between gap-2 px-3 pt-2.5">
               <span className="rounded-full border border-[#3B2B22] bg-[#16110E]/85 px-2.5 py-1 text-[11px] font-medium text-[#C8B6A6]">
-                {tokens.length === 0
-                  ? "Drag or tap ingredients below to cook"
-                  : "Drag two items together or tap two to combine"}
+                <span className="lg:hidden">
+                  {tokens.length === 0
+                    ? "Open Pantry below to place an ingredient"
+                    : "Tap two to combine · Drag down to remove"}
+                </span>
+                <span className="hidden lg:inline">
+                  {tokens.length === 0
+                    ? "Drag or tap ingredients from Pantry to cook"
+                    : "Drag two items together or tap two to combine"}
+                </span>
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -1309,63 +1520,87 @@ export function KitchenGame() {
                 deadEndSet.has(makePairKey(dragState.itemId, tok.itemId));
 
               return (
-                <button
+                <div
                   key={tok.instanceId}
-                  type="button"
-                  onClick={() => handleSelectOrCombine(tok.itemId, tok.instanceId)}
-                  aria-pressed={isSelected}
-                  aria-label={`${item.name} on prep table. ${
-                    selectedItemId ? "Combine with selected item." : "Drag icon or tap to combine."
-                  }`}
                   style={{
                     left: `${tok.xPct}%`,
                     top: `${tok.yPct}%`,
                   }}
-                  className={`pointer-events-none absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center rounded-xl bg-transparent p-0 transition-opacity duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400 ${
+                  className={`pointer-events-none absolute z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center transition-opacity duration-150 ${
                     tok.justSpawned ? "animate-ember-pop" : ""
                   } ${isBeingDragged ? "opacity-25" : "opacity-100"}`}
                 >
-                  <span
-                    ref={(el) => {
-                      if (el) tokenRefs.current.set(tok.instanceId, el);
-                      else tokenRefs.current.delete(tok.instanceId);
+                  <button
+                    type="button"
+                    onClick={() => handleSelectOrCombine(tok.itemId, tok.instanceId)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Backspace" || e.key === "Delete") {
+                        e.preventDefault();
+                        removeWorkspaceToken(tok.instanceId);
+                      }
                     }}
-                    onPointerDown={(e) =>
-                      handleStartPointerDrag(e, "workspace", tok.itemId, tok.instanceId)
-                    }
-                    style={{ touchAction: "none" }}
-                    aria-hidden="true"
-                    className={`pointer-events-auto flex h-12 w-12 cursor-grab items-center justify-center text-4xl leading-none transition-transform duration-150 ease-out active:scale-95 active:cursor-grabbing sm:h-14 sm:w-14 sm:text-[2.75rem] ${
-                      isHoveredTarget
-                        ? previewDeadEnd
-                          ? "scale-95 opacity-70 grayscale-[45%]"
-                          : "scale-125 drop-shadow-[0_0_20px_rgba(249,115,22,0.95)]"
-                        : isSelected
-                          ? "scale-110 drop-shadow-[0_0_16px_rgba(251,191,36,0.9)]"
-                          : "drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)] hover:scale-110 hover:drop-shadow-[0_0_14px_rgba(249,115,22,0.55)]"
+                    aria-pressed={isSelected}
+                    aria-label={`${item.name} on prep table. ${
+                      isSelected
+                        ? "Selected. Tap again to clear selection, or choose another item to combine."
+                        : selectedItemId
+                          ? `Combine with ${selectedItem?.name ?? "selected item"}.`
+                          : isPhoneViewport
+                            ? "Tap to select, or drag downward into the tray to remove."
+                            : "Drag icon or tap to combine."
                     }`}
+                    className="pointer-events-none flex flex-col items-center rounded-xl bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-400"
                   >
-                    {item.emoji}
-                  </span>
-                  <span
-                    className={`pointer-events-none mt-0.5 max-w-[84px] truncate text-center text-[10px] leading-tight font-semibold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] sm:text-[11px] ${
-                      isHoveredTarget
-                        ? previewDeadEnd
-                          ? "text-stone-400"
-                          : "text-amber-300"
-                        : isSelected
-                          ? "text-amber-300"
-                          : "text-amber-50/90"
-                    }`}
-                  >
-                    {item.name}
-                  </span>
-                  {previewDeadEnd && (
-                    <span className="pointer-events-none mt-0.5 text-[9px] font-semibold text-stone-300 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                      Dead end
+                    <span
+                      ref={(el) => {
+                        if (el) tokenRefs.current.set(tok.instanceId, el);
+                        else tokenRefs.current.delete(tok.instanceId);
+                      }}
+                      onPointerDown={(e) =>
+                        handleStartPointerDrag(e, "workspace", tok.itemId, tok.instanceId)
+                      }
+                      style={{ touchAction: "none" }}
+                      aria-hidden="true"
+                      className={`pointer-events-auto flex h-12 w-12 cursor-grab items-center justify-center rounded-2xl text-4xl leading-none transition-transform duration-150 ease-out active:scale-95 active:cursor-grabbing sm:h-14 sm:w-14 sm:text-[2.75rem] ${
+                        isHoveredTarget
+                          ? previewDeadEnd
+                            ? "scale-95 opacity-70 grayscale-[45%]"
+                            : "scale-125 drop-shadow-[0_0_20px_rgba(249,115,22,0.95)]"
+                          : isSelected
+                            ? "scale-110 ring-2 ring-amber-400/90 drop-shadow-[0_0_16px_rgba(251,191,36,0.95)]"
+                            : "drop-shadow-[0_4px_10px_rgba(0,0,0,0.7)] hover:scale-110 hover:drop-shadow-[0_0_14px_rgba(249,115,22,0.55)]"
+                      }`}
+                    >
+                      {item.emoji}
                     </span>
-                  )}
-                </button>
+                    <span
+                      className={`pointer-events-none mt-0.5 max-w-[84px] truncate text-center text-[10px] leading-tight font-semibold tracking-tight drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] sm:text-[11px] ${
+                        isHoveredTarget
+                          ? previewDeadEnd
+                            ? "text-stone-400"
+                            : "text-amber-300"
+                          : isSelected
+                            ? "text-amber-300"
+                            : "text-amber-50/90"
+                      }`}
+                    >
+                      {item.name}
+                    </span>
+                    {previewDeadEnd && (
+                      <span className="pointer-events-none mt-0.5 text-[9px] font-semibold text-stone-300 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                        Dead end
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeWorkspaceToken(tok.instanceId)}
+                    aria-label={`Remove ${item.name} from workspace`}
+                    className="sr-only pointer-events-auto mt-1 rounded-lg border border-amber-400/70 bg-[#261A14] px-2 py-0.5 text-[10px] font-bold text-amber-100 shadow-md focus:not-sr-only focus:outline-2 focus:outline-amber-400"
+                  >
+                    Remove
+                  </button>
+                </div>
               );
             })}
 
@@ -1594,123 +1829,18 @@ export function KitchenGame() {
           )}
         </section>
 
-        {/* RIGHT SIDEBAR: Thin vertical icon rail on mobile (expandable for names), full Pantry on desktop */}
-        <div className="relative flex min-h-0 w-[60px] shrink-0 lg:w-auto">
+        {/* RIGHT SIDEBAR: full drag-first Pantry on desktop & large screens (phones use the bottom tray) */}
+        <div className="relative hidden min-h-0 lg:flex">
           <aside
             aria-label="Kitchen pantry inventory"
-            className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-[#3B2B22] bg-[#1A130F] shadow-xl transition-[width,box-shadow] duration-200 ease-out lg:static lg:w-full lg:rounded-3xl ${
-              mobileSidebarExpanded
-                ? "max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:w-[256px] max-lg:shadow-2xl max-lg:shadow-black/80"
-                : "max-lg:w-[60px]"
-            }`}
+            className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden rounded-3xl border border-[#3B2B22] bg-[#1A130F] shadow-xl"
           >
-            {/* Mobile Collapsed Icon-Only Rail View */}
-            {!mobileSidebarExpanded && (
-              <div className="flex h-full flex-col lg:hidden">
-                <div className="flex flex-col items-center gap-1.5 border-b border-[#34251D] bg-[#211712] px-1.5 py-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTapSound(feedbackOpts);
-                      setMobileSidebarExpanded(true);
-                    }}
-                    aria-expanded={false}
-                    aria-label="Expand pantry sidebar to see ingredient names"
-                    title="Show ingredient names"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#4A362A] bg-[#2B1F18] text-amber-200 transition hover:bg-[#3A2A20] active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
-                  >
-                    <ChevronLeft className="h-5 w-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleRequestHint}
-                    aria-label="Get a free hint"
-                    title="Free Hint"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/45 bg-amber-500/15 text-amber-300 transition hover:bg-amber-500/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
-                  >
-                    <Lightbulb className="h-4 w-4" />
-                  </button>
-                  {selectedItem && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedItemId(null)}
-                      aria-label={`Cancel selecting ${selectedItem.name}`}
-                      title={`Cancel ${selectedItem.name}`}
-                      className="flex h-8 w-10 items-center justify-center rounded-lg border border-amber-400/50 bg-orange-500/25 text-xs font-bold text-amber-100 transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto overscroll-contain px-1.5 py-2">
-                  {pantryItems.map((item) => {
-                    const isSelected = selectedItemId === item.id;
-                    const isKnownDeadEndWithSelected =
-                      selectedItemId !== null &&
-                      deadEndSet.has(makePairKey(selectedItemId, item.id));
-
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onPointerDown={(e) => handleStartPointerDrag(e, "pantry", item.id)}
-                        onClick={() => handleSelectOrCombine(item.id)}
-                        aria-pressed={isSelected}
-                        aria-label={`${item.name}. ${
-                          isSelected
-                            ? "Selected. Tap another item to combine."
-                            : selectedItemId
-                              ? `Combine with ${selectedItem?.name ?? "selected item"}.`
-                              : "Drag to workspace or tap to select."
-                        }`}
-                        title={item.name}
-                        style={{ touchAction: "pan-y" }}
-                        className={`flex h-11 w-11 shrink-0 touch-pan-y items-center justify-center rounded-xl border text-2xl leading-none select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
-                          isSelected
-                            ? "border-amber-400 bg-[#3B2114] ring-2 ring-amber-400/60"
-                            : isKnownDeadEndWithSelected
-                              ? "border-[#32241D] bg-[#16110E] opacity-55"
-                              : "border-[#3B2B22] bg-[#241A14] hover:border-orange-500/50 hover:bg-[#2F2119]"
-                        }`}
-                      >
-                        <span aria-hidden="true">{item.emoji}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="border-t border-[#34251D] bg-[#16110E] py-1.5 text-center font-mono text-[10px] font-semibold text-[#C8B6A6]">
-                  {mode === "daily"
-                    ? `${dailyOwnedIds.length}`
-                    : `${progress.discoveredIds.length}/${TOTAL_ITEMS}`}
-                </div>
-              </div>
-            )}
-
-            {/* Full Pantry View (always visible on desktop lg:, visible on mobile when expanded) */}
-            <div
-              className={`min-h-0 flex-1 flex-col ${
-                mobileSidebarExpanded ? "flex" : "hidden lg:flex"
-              }`}
-            >
+            <div className="flex min-h-0 flex-1 flex-col">
               {/* Active Selection / Action Bar */}
               <div className="border-b border-[#34251D] bg-[#211712] px-3 py-2.5">
                 {selectedItem ? (
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playTapSound(feedbackOpts);
-                          setMobileSidebarExpanded(false);
-                        }}
-                        aria-expanded={true}
-                        aria-label="Collapse pantry sidebar to icons only"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#4A362A] bg-[#2B1F18] text-amber-200 hover:bg-[#3A2A20] focus-visible:outline-2 focus-visible:outline-amber-400 lg:hidden"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
                       <span className="truncate rounded-lg bg-orange-500/25 px-2 py-1 font-bold text-amber-100">
                         {selectedItem.emoji} {selectedItem.name}
                       </span>
@@ -1726,18 +1856,6 @@ export function KitchenGame() {
                 ) : (
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playTapSound(feedbackOpts);
-                          setMobileSidebarExpanded(false);
-                        }}
-                        aria-expanded={true}
-                        aria-label="Collapse pantry sidebar to icons only"
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#4A362A] bg-[#2B1F18] text-amber-200 transition hover:bg-[#3A2A20] active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 lg:hidden"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </button>
                       <div className="min-w-0">
                         <h2 className="truncate text-xs font-extrabold tracking-wide text-amber-50 uppercase">
                           {mode === "daily" ? "Daily Pantry" : "Kitchen Pantry"}
@@ -1810,14 +1928,14 @@ export function KitchenGame() {
                 )}
               </div>
 
-              {/* Scrollable Pantry List/Grid (1 col on expanded mobile sidebar, 2 cols on desktop) */}
+              {/* Scrollable Pantry Grid */}
               <div className="flex-1 overflow-y-auto overscroll-contain p-2.5">
                 {pantryItems.length === 0 ? (
                   <p className="py-6 text-center text-xs text-[#9C8775]">
                     No discovered ingredients match this filter.
                   </p>
                 ) : (
-                  <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-2">
                     {pantryItems.map((item) => {
                       const isSelected = selectedItemId === item.id;
                       const isKnownDeadEndWithSelected =
@@ -1883,6 +2001,253 @@ export function KitchenGame() {
               </div>
             </div>
           </aside>
+        </div>
+
+        {/* PHONE-ONLY BOTTOM SLIDE-UP PANTRY TRAY (tap-to-place/combine; drag-down-to-remove drop target) */}
+        <div
+          ref={mobileTrayRef}
+          className={`relative z-20 -mx-2 shrink-0 overflow-hidden rounded-t-3xl border-t border-x px-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.65)] transition-colors duration-150 sm:-mx-4 lg:hidden ${
+            isPhoneRemovalDrag
+              ? dragState?.overRemovalTray
+                ? "border-amber-400 bg-[#3B1E10]"
+                : "border-orange-500/80 bg-[#26160E]"
+              : "border-[#3E2D23] bg-[#1A130F]"
+          }`}
+        >
+          {/* Visible Handle & Always-Reachable Tray Controls */}
+          <div className="px-3 pt-2 pb-1.5">
+            <div className="mx-auto mb-1.5 h-1 w-10 rounded-full bg-[#5C4436]" aria-hidden="true" />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => toggleMobileTray()}
+                aria-expanded={effectiveMobileTrayExpanded}
+                aria-controls="mobile-pantry-tray-body"
+                aria-label={
+                  effectiveMobileTrayExpanded
+                    ? "Collapse pantry tray"
+                    : "Expand pantry tray to pick ingredients"
+                }
+                className="flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-2 rounded-2xl border border-[#3F2D23] bg-[#241A14] px-3 py-1.5 text-left transition hover:bg-[#2F2119] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-amber-400"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EA580C]/20 text-orange-400"
+                    aria-hidden="true"
+                  >
+                    {effectiveMobileTrayExpanded ? (
+                      <ChevronDown className="h-4 w-4" />
+                    ) : (
+                      <ChevronUp className="h-4 w-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold tracking-wide text-amber-50 uppercase">
+                      {isPhoneRemovalDrag
+                        ? dragState?.overRemovalTray
+                          ? "Release to Remove"
+                          : "Drop Here to Remove"
+                        : mode === "daily"
+                          ? "Daily Pantry"
+                          : "Pantry"}
+                    </p>
+                    <p className="truncate text-[11px] text-[#C8B6A6]">
+                      {mode === "daily"
+                        ? `${dailyOwnedIds.length} ready`
+                        : `${progress.discoveredIds.length}/${TOTAL_ITEMS} · ${remainingUndiscovered} undiscovered`}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-lg border border-[#4A362A] bg-[#1A130F] px-2 py-0.5 text-[11px] font-bold text-amber-200">
+                  {effectiveMobileTrayExpanded ? "Hide" : "Open"}
+                </span>
+              </button>
+
+              {selectedItem && !isPhoneRemovalDrag && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound(feedbackOpts);
+                    setSelectedItemId(null);
+                    setTrayAnnouncement(`Cleared selection of ${selectedItem.name}.`);
+                  }}
+                  aria-label={`Clear selected ingredient ${selectedItem.name}`}
+                  className="inline-flex min-h-[44px] max-w-[116px] shrink-0 items-center gap-1 rounded-2xl border border-amber-400/70 bg-[#3B2114] px-2.5 text-xs font-bold text-amber-100 transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
+                >
+                  <span aria-hidden="true">{selectedItem.emoji}</span>
+                  <X className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRequestHint}
+                aria-label="Get a free hint"
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-2xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400"
+              >
+                <Lightbulb className="h-4 w-4 text-amber-400" />
+                <span>Hint</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible / Auto-Expandable Tray Body */}
+          <div
+            id="mobile-pantry-tray-body"
+            aria-hidden={!effectiveMobileTrayExpanded}
+            className={`overflow-hidden transition-[max-height,opacity] duration-200 ease-out ${
+              effectiveMobileTrayExpanded
+                ? "max-h-[52dvh] opacity-100"
+                : "pointer-events-none max-h-0 opacity-0"
+            }`}
+          >
+            {isPhoneRemovalDrag ? (
+              <div className="px-3 pt-1 pb-3">
+                <div
+                  className={`flex min-h-[124px] flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed px-4 py-5 text-center transition-colors duration-150 ${
+                    dragState?.overRemovalTray
+                      ? "border-amber-300 bg-orange-500/25 text-amber-50"
+                      : "border-orange-500/60 bg-[#16100D]/80 text-amber-100"
+                  }`}
+                >
+                  <Trash2
+                    className={`h-6 w-6 transition-transform duration-150 ${
+                      dragState?.overRemovalTray
+                        ? "scale-110 text-amber-300"
+                        : "text-orange-400"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-bold">
+                    {dragState?.overRemovalTray
+                      ? `Release to return ${draggedItem?.name ?? "item"} to pantry`
+                      : `Drop ${draggedItem?.name ?? "item"} here to remove`}
+                  </p>
+                  <p className="text-[11px] text-[#C8B6A6]">
+                    Release anywhere else to keep it on the board
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="flex max-h-[50dvh] flex-col border-t border-[#30221B]">
+                {/* Category Filter Pills & Search */}
+                <div className="space-y-2 border-b border-[#30221B] px-3 py-2">
+                  <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
+                      onClick={() => setCategoryFilter("all")}
+                      className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        categoryFilter === "all"
+                          ? "bg-[#EA580C] text-white"
+                          : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
+                      }`}
+                    >
+                      All ({activeOwnedIds.length})
+                    </button>
+                    {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => {
+                      const count = activeOwnedIds.filter(
+                        (id) => ITEM_BY_ID[id]?.category === cat,
+                      ).length;
+                      if (count === 0) return null;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
+                          onClick={() => setCategoryFilter(cat)}
+                          className={`min-h-[36px] shrink-0 rounded-xl px-3 text-xs font-semibold transition focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                            categoryFilter === cat
+                              ? "bg-[#EA580C] text-white"
+                              : "border border-[#3B2B22] bg-[#140F0D] text-[#C8B6A6] hover:text-amber-100"
+                          }`}
+                        >
+                          {CATEGORY_META[cat].shortLabel} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {activeOwnedIds.length > 8 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#8E7A6A]" />
+                      <input
+                        type="search"
+                        tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
+                        value={pantryQuery}
+                        onChange={(e) => setPantryQuery(e.target.value)}
+                        placeholder="Filter pantry…"
+                        aria-label="Filter discovered ingredients"
+                        className="min-h-[40px] w-full rounded-xl border border-[#3B2B22] bg-[#140F0D] py-1.5 pr-3 pl-8 text-xs text-amber-50 placeholder:text-[#8E7A6A] focus:border-orange-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Scrollable Touch-Friendly Ingredient Grid (tap-to-place & combine, no drag) */}
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+                  {pantryItems.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-[#9C8775]">
+                      No discovered ingredients match this filter.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                      {pantryItems.map((item) => {
+                        const isSelected = selectedItemId === item.id;
+                        const isKnownDeadEndWithSelected =
+                          selectedItemId !== null &&
+                          deadEndSet.has(makePairKey(selectedItemId, item.id));
+
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            tabIndex={effectiveMobileTrayExpanded ? 0 : -1}
+                            onClick={() => handlePhoneTrayItemTap(item.id)}
+                            aria-pressed={isSelected}
+                            aria-label={`${item.name}. ${
+                              isSelected
+                                ? "Selected. Tap again to clear selection."
+                                : selectedItemId
+                                  ? `Tap to combine with ${selectedItem?.name ?? "selected item"}.`
+                                  : tokens.length === 1 && tokens[0].itemId !== item.id
+                                    ? `Tap to combine with ${ITEM_BY_ID[tokens[0].itemId]?.name ?? "item on workspace"}.`
+                                    : "Tap to place on workspace."
+                            }`}
+                            className={`flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-center transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                              isSelected
+                                ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/70 shadow-md shadow-amber-950/60"
+                                : isKnownDeadEndWithSelected
+                                  ? "border-[#32241D] bg-[#15100D] text-[#8E7A6A]"
+                                  : "border-[#3B2B22] bg-[#241A14] text-amber-50 hover:border-orange-500/50 hover:bg-[#2F2119]"
+                            }`}
+                          >
+                            <span className="text-2xl leading-none" aria-hidden="true">
+                              {item.emoji}
+                            </span>
+                            <span className="w-full truncate text-[11px] leading-tight font-semibold">
+                              {item.name}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Non-spoiling undiscovered count badge */}
+                  {mode === "kitchen" && remainingUndiscovered > 0 && (
+                    <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#3B2B22] bg-[#140F0D] px-3 py-2 text-[11px] text-[#A99584]">
+                      <Sparkles className="h-3.5 w-3.5 text-orange-400" />
+                      <span>
+                        {remainingUndiscovered} undiscovered{" "}
+                        {remainingUndiscovered === 1 ? "item" : "items"} remaining
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </main>
 
