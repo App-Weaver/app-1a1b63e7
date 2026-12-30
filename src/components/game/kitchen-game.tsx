@@ -819,11 +819,16 @@ export function KitchenGame() {
       if (!dragState.active) {
         if (dragState.source === "pantry" && dragState.pointerType === "touch") {
           const dist = Math.hypot(dx, dy);
-          // Any motion with an upward component (even at a diagonal angle) initiates a drag
-          if (dy <= -3 && dist >= 6) {
+          if (dist < 10) {
+            return;
+          }
+          const upward = -dy;
+          const horiz = Math.abs(dx);
+          // Drag on clear upward or diagonal-upward motion (> ~24° above horizontal),
+          // while tolerating small upward drift during predominantly horizontal scrolling.
+          if (upward > 4 && upward > horiz * 0.45) {
             // proceed to activate drag below
-          } else if (Math.abs(dx) > 12 && dy > -3) {
-            // Purely horizontal left/right slide scrolls the pantry
+          } else if (horiz >= 8) {
             if (pantryScrollRef.current) {
               pantryScrollRef.current.scrollLeft = dragState.startScrollLeft - dx;
             }
