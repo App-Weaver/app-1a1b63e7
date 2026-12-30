@@ -92,9 +92,11 @@ interface DragState {
   instanceId?: string;
   startX: number;
   startY: number;
+  startScrollLeft: number;
   currentX: number;
   currentY: number;
   active: boolean;
+  scrollingPantry: boolean;
   hoveredTargetId: string | null;
   overPantryDock: boolean;
 }
@@ -759,9 +761,11 @@ export function KitchenGame() {
         instanceId,
         startX: e.clientX,
         startY: e.clientY,
+        startScrollLeft: pantryScrollRef.current?.scrollLeft ?? 0,
         currentX: e.clientX,
         currentY: e.clientY,
         active: false,
+        scrollingPantry: false,
         hoveredTargetId: null,
         overPantryDock: false,
       });
@@ -805,15 +809,27 @@ export function KitchenGame() {
       const dx = e.clientX - dragState.startX;
       const dy = e.clientY - dragState.startY;
 
+      if (dragState.scrollingPantry) {
+        if (pantryScrollRef.current) {
+          pantryScrollRef.current.scrollLeft = dragState.startScrollLeft - dx;
+        }
+        return;
+      }
+
       if (!dragState.active) {
         if (dragState.source === "pantry" && dragState.pointerType === "touch") {
-          // Sliding left or right scrolls the horizontal pantry; cancel pending drag
-          if (Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy) * 1.1) {
-            setDragState(null);
+          const dist = Math.hypot(dx, dy);
+          // Any motion with an upward component (even at a diagonal angle) initiates a drag
+          if (dy <= -3 && dist >= 6) {
+            // proceed to activate drag below
+          } else if (Math.abs(dx) > 12 && dy > -3) {
+            // Purely horizontal left/right slide scrolls the pantry
+            if (pantryScrollRef.current) {
+              pantryScrollRef.current.scrollLeft = dragState.startScrollLeft - dx;
+            }
+            setDragState((prev) => (prev ? { ...prev, scrollingPantry: true } : null));
             return;
-          }
-          // Sliding up initiates dragging the ingredient onto the workspace
-          if (!(dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.15)) {
+          } else {
             return;
           }
         } else if (Math.hypot(dx, dy) <= 7) {
@@ -844,6 +860,15 @@ export function KitchenGame() {
     const onPointerUp = (e: PointerEvent) => {
       const current = dragState;
       setDragState(null);
+
+      // Suppress click after a horizontal pantry scroll gesture
+      if (current.scrollingPantry) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+        return;
+      }
 
       // If pointer barely moved, treat as a tap/click selection!
       if (!current.active) {
@@ -908,9 +933,7 @@ export function KitchenGame() {
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (dragState.active || dragState.source === "workspace") {
-        e.preventDefault();
-      }
+      e.preventDefault();
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
@@ -1807,8 +1830,8 @@ export function KitchenGame() {
                             ? `Combine with ${selectedItem?.name ?? "selected item"}.`
                             : "Slide up to drag onto workspace, or tap to select."
                       }`}
-                      style={{ touchAction: "pan-x" }}
-                      className={`flex h-[64px] w-full touch-pan-x flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-1 text-center select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                      style={{ touchAction: "none" }}
+                      className={`flex h-[64px] w-full touch-none flex-col items-center justify-center gap-0.5 rounded-2xl border px-1.5 py-1 text-center select-none transition active:scale-95 focus-visible:outline-2 focus-visible:outline-amber-400 ${
                         isSelected
                           ? "border-amber-400 bg-[#3B2114] text-amber-50 ring-2 ring-amber-400/70 shadow-md shadow-amber-950/60"
                           : isKnownDeadEndWithSelected
